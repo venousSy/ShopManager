@@ -89,7 +89,7 @@ namespace ShopManager
             {
                 b.Row.Cells["CostCurrency"].Value = "SYP";
                 b.Row.Cells["CostPrice"].Value = 0;
-                b.Row.Cells["Margin"].Value = -1;
+                b.Row.Cells["Margin"].Value = DefaultMargin;
                 b.Row.Cells["SellPrice"].Value = 0;
                 b.Row.Cells["Stock"].Value = 0;
                 b.Row.Cells["MinStock"].Value = 0;
@@ -117,6 +117,25 @@ namespace ShopManager
                     return;
                 }
                 undo.Push("تعديل (" + col.ColumnName + ")", () => { suspend = true; try { row[col] = old; } finally { suspend = false; } });
+            };
+            // سعر البيع يُحسب فوراً عند كتابة سعر الشراء أو العملة أو النسبة (لا عند الحفظ فقط)
+            tbl.ColumnChanged += (s2, e2) =>
+            {
+                string c = e2.Column.ColumnName;
+                if (suspend || repricing || (c != "CostPrice" && c != "CostCurrency" && c != "Margin" && c != "SellPrice")) return;
+                DataRow row = e2.Row;
+                repricing = true;
+                try
+                {
+                    // سعر بيع كُتب يدوياً يصبح ثابتاً (-1) فلا يُعاد حسابه عند الحفظ
+                    if (c == "SellPrice") { if (!Blank(row["Margin"]) && Db.D(row["Margin"]) >= 0 && Db.D(row["SellPrice"]) > 0) row["Margin"] = -1; return; }
+                    double cost = Db.D(row["CostPrice"]);
+                    double mg = Blank(row["Margin"]) ? -1 : Db.D(row["Margin"]);
+                    if (mg < 0 && c != "Margin" && Db.D(row["SellPrice"]) <= 0 && cost > 0) { row["Margin"] = DefaultMargin; mg = DefaultMargin; }
+                    if (mg >= 0 && cost > 0)
+                        row["SellPrice"] = Db.AutoPrice(cost, FixCurrency(row["CostCurrency"]), mg, Db.Rate);
+                }
+                finally { repricing = false; }
             };
             // الباركود يُحفظ تلقائياً فور كتابته أو مسحه (بعد انتهاء الجدول من تثبيت الخلية)
             tbl.ColumnChanged += (s2, e2) =>
@@ -290,6 +309,9 @@ namespace ShopManager
         }
 
         Label lblSaved;
+        bool repricing;
+        /// <summary>نسبة الربح الافتراضية للأصناف الجديدة: 15%.</summary>
+        public const double DefaultMargin = 0.15;
 
         void AutoSaveBarcode(DataRow row)
         {
@@ -389,7 +411,7 @@ namespace ShopManager
             var heads = new Dictionary<string, string>
             {
                 { "Id", "رقم" }, { "Name", "الصنف" }, { "Barcode", "الباركود" }, { "Category", "القسم" },
-                { "CostPrice", "سعر الشراء" }, { "CostCurrency", "عملة الشراء" }, { "Margin", "نسبة الربح (-1 ثابت)" },
+                { "CostPrice", "سعر الشراء" }, { "CostCurrency", "عملة الشراء" }, { "Margin", "نسبة الربح (0.15=15%، -1 ثابت)" },
                 { "SellPrice", "سعر البيع (ل.س)" }, { "Stock", "المخزون" }, { "MinStock", "الحد الأدنى" },
                 { "ProdDate", "تاريخ الإنتاج" }, { "ExpiryDate", "تاريخ الانتهاء" }
             };
@@ -443,7 +465,9 @@ namespace ShopManager
                 r["CostCurrency"] = FixCurrency(r["CostCurrency"]);
                 foreach (var col in new[] { "CostPrice", "SellPrice", "Stock", "MinStock" })
                     if (Blank(r[col])) r[col] = 0;
-                if (Blank(r["Margin"])) r["Margin"] = -1;
+                if (Blank(r["Margin"])) r["Margin"] = DefaultMargin;
+                // صنف بلا سعر بيع ونسبته -1 وكُتب له سعر شراء: يُسعَّر بالنسبة الافتراضية 15%
+                if (Db.D(r["Margin"]) < 0 && Db.D(r["SellPrice"]) <= 0 && Db.D(r["CostPrice"]) > 0) r["Margin"] = DefaultMargin;
                 // التواريخ تُحفظ دائماً بصيغة yyyy-MM-dd (سبق التحقق منها في SaveChanges)
                 ExpiryUtil.TryParse(Convert.ToString(r["ProdDate"]), false, out string pd);
                 ExpiryUtil.TryParse(Convert.ToString(r["ExpiryDate"]), true, out string ed);

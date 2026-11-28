@@ -473,6 +473,12 @@ namespace ShopManager
             Exec("INSERT OR IGNORE INTO Settings(K,V) VALUES('opening_capital','0')");
             Exec("INSERT OR IGNORE INTO Settings(K,V) VALUES('debt_limit','200000')");
             Exec("INSERT OR IGNORE INTO Settings(K,V) VALUES('freeze_days','20')");
+
+            // أصناف لم تُسعَّر بعد (سعر البيع صفر) ونسبتها -1: النسبة الافتراضية 15%، ويُحسب سعر البيع إن كان لها سعر شراء.
+            // الأصناف ذات السعر الثابت المكتوب يدوياً (سعر بيع > 0) لا تُمسّ.
+            Exec("UPDATE Products SET Margin=0.15, SellPrice=CASE WHEN IFNULL(CostPrice,0)>0 THEN " +
+                 "ROUND(CostPrice*1.15*(CASE WHEN CostCurrency='USD' THEN IFNULL((SELECT CAST(V AS REAL) FROM Settings WHERE K='rate'),1) ELSE 1 END)/5.0)*5 ELSE 0 END " +
+                 "WHERE IFNULL(Margin,-1)<0 AND IFNULL(SellPrice,0)<=0");
         }
     }
 }

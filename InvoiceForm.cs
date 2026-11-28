@@ -903,8 +903,13 @@ namespace ShopManager
                         {
                             Db.ExecTx(c, tx, "INSERT INTO PurchaseItems(PurchaseId,ProductId,Qty,UnitCost) VALUES(@p0,@p1,@p2,@p3)",
                                 purId, l.Id, l.Qty, l.Price);
-                            Db.ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)+@p0, CostPrice=CASE WHEN @p1>0 THEN @p1 ELSE CostPrice END, CostCurrency=CASE WHEN @p1>0 THEN @p2 ELSE CostCurrency END, SellPrice=CASE WHEN @p1>0 AND IFNULL(Margin,-1)>=0 THEN ROUND(@p1*(1+Margin)*(CASE WHEN @p2='USD' THEN @p4 ELSE 1 END)/5.0)*5 ELSE SellPrice END WHERE Id=@p3",
-                                l.Qty, l.Price, cur, l.Id, rate);
+                            // صنف بلا سعر بيع ونسبته -1 (لم يُسعَّر بعد) يُسعَّر بالنسبة الافتراضية 15% (@p5).
+                            // في SQLite كل التعابير تقرأ القيم القديمة للصف، فشرط "غير مسعّر" يُحسب قبل التحديث.
+                            Db.ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)+@p0, CostPrice=CASE WHEN @p1>0 THEN @p1 ELSE CostPrice END, CostCurrency=CASE WHEN @p1>0 THEN @p2 ELSE CostCurrency END, " +
+                                "SellPrice=CASE WHEN @p1>0 AND IFNULL(Margin,-1)>=0 THEN ROUND(@p1*(1+Margin)*(CASE WHEN @p2='USD' THEN @p4 ELSE 1 END)/5.0)*5 " +
+                                "WHEN @p1>0 AND IFNULL(SellPrice,0)<=0 THEN ROUND(@p1*(1+@p5)*(CASE WHEN @p2='USD' THEN @p4 ELSE 1 END)/5.0)*5 ELSE SellPrice END, " +
+                                "Margin=CASE WHEN @p1>0 AND IFNULL(Margin,-1)<0 AND IFNULL(SellPrice,0)<=0 THEN @p5 ELSE Margin END WHERE Id=@p3",
+                                l.Qty, l.Price, cur, l.Id, rate, ProductsForm.DefaultMargin);
                         }
                         lastId = (int)purId;
                     }
