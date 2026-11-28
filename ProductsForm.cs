@@ -15,7 +15,7 @@ namespace ShopManager
     {
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
-        readonly SQLiteConnection conn;
+        SQLiteConnection conn;
         readonly SQLiteDataAdapter ad;
         readonly SQLiteCommandBuilder cb;
         readonly DataTable tbl = new DataTable();
@@ -153,6 +153,29 @@ namespace ShopManager
             FormClosed += (a, b) => { conn.Dispose(); };
         }
 
+        /// <summary>
+        /// اتصال جديد بالقاعدة قبل كل تحميل وحفظ. الاتصال الواحد المفتوح طوال ساعات (مع حفظ الباركود من اتصالات أخرى)
+        /// وصل مرة إلى حالة "bad parameter or other API misuse" فرفض الحفظ؛ الاتصال الجديد يتجنّب ذلك.
+        /// </summary>
+        void FreshConnection()
+        {
+            var old = conn;
+            conn = Db.Open();
+            ad.SelectCommand.Connection = conn;
+            cb.RefreshSchema();      // تُبنى أوامر الحفظ من جديد على الاتصال الجديد
+            try { old?.Dispose(); } catch { }
+        }
+
+        static void LogError(Exception ex)
+        {
+            try
+            {
+                System.IO.File.AppendAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "errors.log"),
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv) + " (حفظ الأصناف)\r\n" + ex + "\r\n\r\n");
+            }
+            catch { }
+        }
+
         /// <summary>صف موجود في القاعدة (ليس صنفاً جديداً لم يُحفظ بعد).</summary>
         static bool IsSavedRow(DataRow r)
         {
@@ -251,6 +274,7 @@ namespace ShopManager
             try
             {
                 tbl.Clear();
+                FreshConnection();
                 ad.Fill(tbl);
             }
             finally { suspend = false; }
@@ -363,7 +387,19 @@ namespace ShopManager
                 }
                 var ch = Db.TableChange.Begin("Products");
                 suspend = true;
-                try { Normalize(); RefreshUntouchedStock(); ad.Update(tbl); }
+                try
+                {
+                    Normalize(); RefreshUntouchedStock();
+                    FreshConnection();
+                    try { ad.Update(tbl); }
+                    catch (SQLiteException ex1) when (ex1.ResultCode != SQLiteErrorCode.Constraint)
+                    {
+                        // خطأ في الاتصال لا في البيانات: نعيد المحاولة مرة على اتصال جديد (الصفوف التي حُفظت لا تُعاد)
+                        LogError(ex1);
+                        FreshConnection();
+                        ad.Update(tbl);
+                    }
+                }
                 finally { suspend = false; }
                 Action undoSave = ch.End();
                 undo.Clear();
@@ -374,7 +410,18 @@ namespace ShopManager
             }
             catch (Exception ex)
             {
-                UI.Warn(this, "تعذّر الحفظ (قد يكون اسم أو باركود مكرراً): " + ex.Message);
+                LogError(ex);
+                var sx = ex as SQLiteException;
+                if (sx != null && sx.ResultCode == SQLiteErrorCode.Constraint)
+                {
+                    string m = ex.Message;
+                    string what = m.Contains("Products.Name") ? "اسم صنف مكرر (يوجد صنف آخر بنفس الاسم)" :
+                                  m.Contains("Barcode") ? "باركود مكرر (مسجّل على صنف آخر)" : "قيمة مكررة أو ناقصة";
+                    UI.Warn(this, "تعذّر الحفظ: " + what + ".\nالتعديلات ما زالت في الجدول؛ صحّح ثم احفظ.\n\n" + m);
+                }
+                else
+                    UI.Warn(this, "تعذّر الحفظ بسبب خطأ في الاتصال بقاعدة البيانات (سُجّل في errors.log).\n" +
+                                  "التعديلات ما زالت في الجدول؛ جرّب الحفظ مرة أخرى.\n\n" + ex.Message);
                 return false;
             }
         }
