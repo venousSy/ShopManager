@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SQLite;
@@ -909,7 +909,7 @@ namespace ShopManager
                                 "SellPrice=CASE WHEN @p1>0 AND IFNULL(Margin,-1)>=0 THEN ROUND(@p1*(1+Margin)*(CASE WHEN @p2='USD' THEN @p4 ELSE 1 END)/5.0)*5 " +
                                 "WHEN @p1>0 AND IFNULL(SellPrice,0)<=0 THEN ROUND(@p1*(1+@p5)*(CASE WHEN @p2='USD' THEN @p4 ELSE 1 END)/5.0)*5 ELSE SellPrice END, " +
                                 "Margin=CASE WHEN @p1>0 AND IFNULL(Margin,-1)<0 AND IFNULL(SellPrice,0)<=0 THEN @p5 ELSE Margin END WHERE Id=@p3",
-                                l.Qty, l.Price, cur, l.Id, rate, ProductsForm.DefaultMargin);
+                                l.Qty, l.Price, cur, l.Id, rate, ProductsForm.DefaultProfitMargin);
                         }
                         lastId = (int)purId;
                     }

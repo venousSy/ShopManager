@@ -139,7 +139,7 @@ namespace ShopManager
             {
                 Db.Exec("INSERT INTO Products(Name,Barcode,Category,CostPrice,CostCurrency,SellPrice,Stock,MinStock,Margin) VALUES(@p0,@p1,@p2,0,'SYP',@p3,0,0,@p4)",
                     name, bc == "" ? null : bc, cat == "" ? null : cat, price,
-                    price > 0 ? -1 : ProductsForm.DefaultMargin);   // بسعر مكتوب: ثابت. بلا سعر: 15% تُحسب عند إدخال سعر الشراء
+                    price > 0 ? -1 : ProductsForm.DefaultProfitMargin);   // بسعر مكتوب: ثابت. بلا سعر: 15% تُحسب عند إدخال سعر الشراء
                 id = Convert.ToInt32(Db.Scalar("SELECT Id FROM Products WHERE Name=@p0", name));
             }
             catch (Exception ex) { UI.Warn(this, "تعذّرت الإضافة: " + ex.Message); return; }
