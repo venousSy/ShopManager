@@ -34,6 +34,7 @@ namespace ShopManager
 
             UI.SetupGrid(grid, false);
             grid.AllowUserToDeleteRows = false;
+            grid.CellValidating += CheckCellForDuplicates;   // تنبيه التكرار فور مغادرة خلية الاسم أو الباركود
             // منتهي الصلاحية بالأحمر، والقريب من الانتهاء بالبرتقالي
             grid.CellFormatting += (a, e) =>
             {
@@ -43,13 +44,18 @@ namespace ShopManager
                 else if (st == ExpiryUtil.State.Soon) e.CellStyle.BackColor = ExpiryUtil.SoonBack;
             };
 
-            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 62, Padding = new Padding(8), BackColor = Color.FromArgb(235, 242, 250) };
+            // الشريط يلتفّ لسطر ثانٍ إن لم تتّسع الأزرار (بدل أن يختفي آخرها خارج الشاشة)
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, MinimumSize = new Size(0, 62), Padding = new Padding(8), BackColor = Color.FromArgb(235, 242, 250) };
             txtSearch.Width = 240;
             txtSearch.Margin = new Padding(4, 10, 4, 0);
             txtSearch.PlaceholderText = "بحث بالاسم أو الباركود";
             txtSearch.TextChanged += (a, b) => ApplyFilter();
             bar.Controls.Add(UI.Lbl("بحث:"));
             bar.Controls.Add(txtSearch);
+            var btnAdd = MakeBtn("إضافة منتج", (a, b) => OpenAddProduct());
+            btnAdd.BackColor = Color.FromArgb(214, 238, 214);
+            btnAdd.Font = new Font("Segoe UI", 11, FontStyle.Bold);
+            bar.Controls.Add(btnAdd);
             bar.Controls.Add(MakeBtn("حفظ التعديلات", (a, b) => SaveChanges(false)));
             bar.Controls.Add(MakeBtn("حذف الصنف الحالي", (a, b) => DeleteCurrent()));
             bar.Controls.Add(MakeBtn("استيراد من CSV", (a, b) => ImportCsv()));
@@ -164,6 +170,107 @@ namespace ShopManager
             ad.SelectCommand.Connection = conn;
             cb.RefreshSchema();      // تُبنى أوامر الحفظ من جديد على الاتصال الجديد
             try { old?.Dispose(); } catch { }
+        }
+
+        // ---------------- فحص التكرار فوراً (الجدول بما فيه من صفوف غير محفوظة + القاعدة) ----------------
+        static bool Live(DataRow r) { return r.RowState != DataRowState.Deleted && r.RowState != DataRowState.Detached; }
+
+        static string SortedWords(string name)
+        {
+            var w = TextUtil.TokenList(TextUtil.Norm(name)); w.Sort(StringComparer.Ordinal); return string.Join(" ", w);
+        }
+
+        /// <summary>اسم الصنف الذي يحمل هذا الاسم تماماً (غير الصف except)، أو null.</summary>
+        public string NameOwner(string name, DataRow except)
+        {
+            name = (name ?? "").Trim();
+            if (name == "") return null;
+            foreach (DataRow r in tbl.Rows)
+                if (r != except && Live(r) && string.Equals(Convert.ToString(r["Name"]).Trim(), name, StringComparison.Ordinal)) return Convert.ToString(r["Name"]);
+            object id = except != null && Live(except) && !(except["Id"] is DBNull) ? except["Id"] : -1;
+            object hit = Db.Scalar("SELECT Name FROM Products WHERE Name=@p0 AND Id<>@p1", name, id);
+            return hit == null || hit is DBNull ? null : Convert.ToString(hit);
+        }
+
+        /// <summary>صنف باسم مشابه (نفس الكلمات بعد توحيد الإملاء: أ/ا، ة/ه، ترتيب الكلمات)، أو null.</summary>
+        public string SimilarName(string name, DataRow except)
+        {
+            string key = SortedWords(name);
+            if (key == "") return null;
+            foreach (DataRow r in tbl.Rows)
+                if (r != except && Live(r) && SortedWords(Convert.ToString(r["Name"])) == key) return Convert.ToString(r["Name"]);
+            return null;
+        }
+
+        /// <summary>اسم الصنف الذي يحمل هذا الباركود (غير الصف except)، أو null.</summary>
+        public string BarcodeOwner(string code, DataRow except)
+        {
+            code = (code ?? "").Trim();
+            if (code == "") return null;
+            foreach (DataRow r in tbl.Rows)
+                if (r != except && Live(r) && Convert.ToString(r["Barcode"]).Trim() == code) return Convert.ToString(r["Name"]);
+            object id = except != null && Live(except) && !(except["Id"] is DBNull) ? except["Id"] : -1;
+            object hit = Db.Scalar("SELECT Name FROM Products WHERE Barcode=@p0 AND Id<>@p1", code, id);
+            return hit == null || hit is DBNull ? null : Convert.ToString(hit);
+        }
+
+        /// <summary>نافذة "إضافة منتج": كل منتج يُحفظ في القاعدة فوراً ويظهر في الجدول دون المساس بالتعديلات غير المحفوظة.</summary>
+        void OpenAddProduct()
+        {
+            grid.EndEdit();
+            using (var dlg = new AddProductDialog(n => NameOwner(n, null), n => SimilarName(n, null), c => BarcodeOwner(c, null), AddSavedRow))
+                dlg.ShowDialog(this);
+            ApplyFilter();
+        }
+
+        /// <summary>يضيف صنفاً حُفظ للتو في القاعدة إلى الجدول كصف محفوظ (لا يُعاد حفظه)، مع إمكانية التراجع.</summary>
+        void AddSavedRow(int id)
+        {
+            var t = Db.Query("SELECT Id,Name,Barcode,Category,CostPrice,CostCurrency,Margin,SellPrice,Stock,MinStock,ProdDate,ExpiryDate FROM Products WHERE Id=@p0", id);
+            if (t.Rows.Count == 0) return;
+            DataRow row;
+            suspend = true;
+            try { tbl.ImportRow(t.Rows[0]); row = tbl.Rows[tbl.Rows.Count - 1]; }
+            finally { suspend = false; }
+            string name = Convert.ToString(row["Name"]);
+            undo.Push("إضافة " + name, () =>
+            {
+                Db.Exec("DELETE FROM Products WHERE Id=@p0 AND NOT EXISTS (SELECT 1 FROM SaleItems WHERE ProductId=@p0) AND NOT EXISTS (SELECT 1 FROM PurchaseItems WHERE ProductId=@p0)", id);
+                suspend = true;
+                try { if (Live(row)) { row.Delete(); row.AcceptChanges(); } } finally { suspend = false; }
+            });
+        }
+
+        /// <summary>يُستدعى عند مغادرة خلية الاسم أو الباركود: التكرار يُرفض فوراً، والاسم المشابه يُسأل عنه.</summary>
+        void CheckCellForDuplicates(object sender, DataGridViewCellValidatingEventArgs e)
+        {
+            if (e.RowIndex < 0) return;
+            string col = grid.Columns[e.ColumnIndex].Name;
+            if (col != "Name" && col != "Barcode") return;
+            string nv = Convert.ToString(e.FormattedValue).Trim();
+            string ov = Convert.ToString(grid.Rows[e.RowIndex].Cells[e.ColumnIndex].Value).Trim();
+            if (nv == "" || nv == ov) return;
+            DataRow row = (grid.Rows[e.RowIndex].DataBoundItem as DataRowView)?.Row;
+            if (col == "Barcode")
+            {
+                string owner = BarcodeOwner(nv, row);
+                if (owner != null)
+                {
+                    UI.Warn(this, "الباركود " + nv + " مسجّل على صنف آخر:\n" + owner + "\n\nعدّل الباركود، أو اضغط Esc لإلغاء الكتابة.");
+                    e.Cancel = true;
+                }
+                return;
+            }
+            string same = NameOwner(nv, row);
+            if (same != null)
+            {
+                UI.Warn(this, "يوجد صنف بنفس الاسم تماماً:\n" + same + "\n\nغيّر الاسم (مثلاً أضف الحجم أو النكهة)، أو اضغط Esc لإلغاء الكتابة.");
+                e.Cancel = true;
+                return;
+            }
+            string similar = SimilarName(nv, row);
+            if (similar != null && !UI.Confirm(this, "يوجد صنف باسم مشابه جداً:\n" + similar + "\n\nهل هذا صنف مختلف فعلاً؟\n(لا = أعود لتعديل الاسم)"))
+                e.Cancel = true;
         }
 
         static void LogError(Exception ex)
