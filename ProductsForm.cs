@@ -38,6 +38,50 @@ namespace ShopManager
             UI.SetupGrid(grid, false);
             grid.AllowUserToDeleteRows = false;
             grid.CellValidating += CheckCellForDuplicates;   // تنبيه التكرار فور مغادرة خلية الاسم أو الباركود
+            // عمود القسم: قائمة يمكن الكتابة فيها، والقسم الجديد يُضاف للقائمة قبل قبول القيمة
+            grid.EditingControlShowing += (a, e) =>
+            {
+                if (grid.CurrentCell?.OwningColumn.Name != "Category" || !(e.Control is ComboBox cb)) return;
+                cb.DropDownStyle = ComboBoxStyle.DropDown;
+                cb.AutoCompleteMode = AutoCompleteMode.None;
+                // الكتابة في القائمة لا تُعدّ تعديلاً في الجدول إلا بإخبار الجدول بذلك (وإلا يضيع القسم الجديد المكتوب)
+                if (!Equals(cb.Tag, "cat"))
+                {
+                    cb.Tag = "cat";
+                    cb.TextChanged += (s2, e2) => { if (grid.IsCurrentCellInEditMode && grid.EditingControl == cb) grid.NotifyCurrentCellDirty(true); };
+                }
+            };
+            grid.CellValidating += (a, e) =>
+            {
+                if (e.ColumnIndex < 0 || grid.Columns[e.ColumnIndex].Name != "Category") return;
+                string v = Convert.ToString(e.FormattedValue).Trim();
+                EnsureCategoryItem(v);
+                // القسم الجديد صار في القائمة: نختاره في مربع التعديل ليُقبل كقيمة للخلية
+                if (v != "" && grid.EditingControl is ComboBox cb && !Equals(cb.SelectedItem, v))
+                {
+                    cb.Items.Clear();
+                    foreach (var it in ((DataGridViewComboBoxColumn)grid.Columns["Category"]).Items) cb.Items.Add(it);
+                    cb.SelectedItem = v;
+                }
+            };
+            grid.DataError += (a, e) =>
+            {
+                if (e.ColumnIndex >= 0 && grid.Columns[e.ColumnIndex].Name == "Category")
+                {
+                    EnsureCategoryItem(Convert.ToString(grid.Rows[e.RowIndex].Cells[e.ColumnIndex].Value));
+                    e.ThrowException = false;
+                }
+            };
+            // التعديل من نقرة واحدة: النقر على خلية يفتحها للكتابة فوراً (النص محدد، فالكتابة تستبدله).
+            // مع Ctrl أو Shift، أو عند تحديد عدة خلايا، يبقى النقر تحديداً عادياً (لزر التفريعات مثلاً).
+            grid.CellClick += (a, e) =>
+            {
+                if (e.RowIndex < 0 || e.ColumnIndex < 0 || Control.ModifierKeys != Keys.None || grid.SelectedCells.Count > 1) return;
+                var cell = grid.Rows[e.RowIndex].Cells[e.ColumnIndex];
+                if (cell.ReadOnly || grid.IsCurrentCellInEditMode) return;
+                grid.BeginEdit(true);
+                if (grid.EditingControl is ComboBox cb) cb.DroppedDown = true;     // عمود القسم: تُفتح القائمة مباشرة
+            };
             // منتهي الصلاحية بالأحمر، والقريب من الانتهاء بالبرتقالي
             grid.CellFormatting += (a, e) =>
             {
@@ -480,6 +524,14 @@ namespace ShopManager
 
         void Reload()
         {
+            // المكان الحالي في الجدول (الصنف والعمود وأول سطر ظاهر)، ليُعاد إليه بعد التحميل بدل القفز لأول القائمة
+            object keepId = null; int keepRow = -1, keepCol = -1, keepTop = -1;
+            if (grid.CurrentCell != null && grid.CurrentRow != null && !grid.CurrentRow.IsNewRow)
+            {
+                keepRow = grid.CurrentCell.RowIndex; keepCol = grid.CurrentCell.ColumnIndex;
+                keepId = (grid.CurrentRow.DataBoundItem as DataRowView)?.Row is DataRow cr && Live(cr) ? cr["Id"] : null;
+            }
+            try { keepTop = grid.FirstDisplayedScrollingRowIndex; } catch { }
             suspend = true;
             try
             {
@@ -515,7 +567,70 @@ namespace ShopManager
                 grid.Columns[c].FillWeight = 85;
                 grid.Columns[c].ToolTipText = "اختياري. مثل: 15/3/2027 أو 3/2027 أو 2027-03-15";
             }
+            SetupCategoryColumn();
             ApplyFilter();
+            RestorePosition(keepId, keepRow, keepCol, keepTop);
+        }
+
+        /// <summary>
+        /// عمود القسم قائمة منسدلة بالأقسام الموجودة، ويقبل كتابة قسم جديد (يُضاف للقائمة).
+        /// يُستبدل العمود النصي المولّد تلقائياً مرة واحدة، وتُحدَّث القائمة مع كل تحميل.
+        /// </summary>
+        void SetupCategoryColumn()
+        {
+            var col = grid.Columns["Category"] as DataGridViewComboBoxColumn;
+            if (col == null)
+            {
+                var old = grid.Columns["Category"];
+                int idx = old.Index, disp = old.DisplayIndex;
+                grid.Columns.Remove(old);
+                col = new DataGridViewComboBoxColumn
+                {
+                    Name = "Category", DataPropertyName = "Category", HeaderText = "القسم", FillWeight = 80,
+                    DisplayStyle = DataGridViewComboBoxDisplayStyle.Nothing,          // نص عادي، والسهم عند التعديل فقط
+                    DisplayStyleForCurrentCellOnly = true, FlatStyle = FlatStyle.Flat, MaxDropDownItems = 20,
+                    SortMode = DataGridViewColumnSortMode.Automatic
+                };
+                grid.Columns.Insert(idx, col);
+                col.DisplayIndex = disp;
+            }
+            var cats = new SortedSet<string>(StringComparer.CurrentCulture);
+            foreach (DataRow r in tbl.Rows) if (Live(r) && !Blank(r["Category"])) cats.Add(Convert.ToString(r["Category"]));
+            foreach (DataRow r in Db.Query("SELECT DISTINCT Category FROM Products WHERE IFNULL(Category,'')<>''").Rows) cats.Add(Convert.ToString(r[0]));
+            col.Items.Clear();
+            foreach (var c in cats) col.Items.Add(c);
+        }
+
+        /// <summary>قيمة قسم ليست في القائمة (قسم جديد كُتب، أو أُضيف من نافذة أخرى): تُضاف للقائمة بدل رسالة خطأ.</summary>
+        void EnsureCategoryItem(string v)
+        {
+            v = (v ?? "").Trim();
+            if (v == "" || !(grid.Columns["Category"] is DataGridViewComboBoxColumn col) || col.Items.Contains(v)) return;
+            col.Items.Add(v);
+        }
+
+        /// <summary>
+        /// يعيد المؤشر للصنف نفسه (أو لنفس رقم السطر إن حُذف الصنف، أي الصنف الذي حلّ مكانه)،
+        /// ويعيد التمرير كما كان فيبقى السطر في مكانه على الشاشة.
+        /// </summary>
+        void RestorePosition(object id, int row, int col, int top)
+        {
+            int count = grid.Rows.Count - (grid.AllowUserToAddRows ? 1 : 0);
+            if (count <= 0 || (id == null && row < 0)) return;
+            int target = -1;
+            if (id != null)
+                for (int i = 0; i < count; i++)
+                    if ((grid.Rows[i].DataBoundItem as DataRowView)?.Row is DataRow r && Live(r) && Equals(r["Id"], id)) { target = i; break; }
+            if (target < 0) target = Math.Max(0, Math.Min(row, count - 1));
+            if (col < 0 || col >= grid.Columns.Count || !grid.Columns[col].Visible) col = grid.Columns["Name"].Index;
+            try
+            {
+                grid.CurrentCell = grid.Rows[target].Cells[col];
+                if (top >= 0) grid.FirstDisplayedScrollingRowIndex = Math.Max(0, Math.Min(top, count - 1));
+                if (target < grid.FirstDisplayedScrollingRowIndex || target >= grid.FirstDisplayedScrollingRowIndex + grid.DisplayedRowCount(false))
+                    grid.FirstDisplayedScrollingRowIndex = Math.Max(0, target - 3);
+            }
+            catch { }   // الجدول غير ظاهر بعد (أول تحميل): لا شيء نعيده
         }
 
         void ApplyFilter()
