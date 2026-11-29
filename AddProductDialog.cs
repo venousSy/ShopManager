@@ -20,6 +20,10 @@ namespace ShopManager
         readonly ComboBox cmbCat = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown };
         readonly TextBox txtBar = new TextBox();
         readonly TextBox txtSell = new TextBox();
+        readonly TextBox txtCost = new TextBox { Width = 200 };
+        readonly ComboBox cmbCur = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170 };
+        readonly TextBox txtMargin = new TextBox { Width = 90, Text = "15" };
+        bool sellManual, settingSell;   // سعر بيع كتبه المستخدم بنفسه = ثابت، وإلا يُحسب من الشراء والنسبة
         readonly Label lblName = new Label();
         readonly Label lblBar = new Label();
         readonly Label lblDone = new Label();
@@ -37,19 +41,22 @@ namespace ShopManager
             this.nameOwner = nameOwner; this.similarName = similarName; this.barcodeOwner = barcodeOwner; this.onAdded = onAdded;
             UI.Rtl(this);
             Text = "إضافة منتج";
-            Width = 660; Height = 590;
+            Width = 660; Height = 700;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterParent;
             MaximizeBox = false; MinimizeBox = false;
             KeyPreview = true;
 
             var big = new Font("Segoe UI", 14);
-            foreach (Control c in new Control[] { txtName, cmbCat, txtBar, txtSell, cmbGroup }) c.Font = big;
+            foreach (Control c in new Control[] { txtName, cmbCat, txtBar, txtSell, cmbGroup, txtCost, cmbCur, txtMargin }) c.Font = big;
+            cmbCur.Items.AddRange(new object[] { "ليرة سورية", "دولار $" });
+            cmbCur.SelectedIndex = 0;
+            txtCost.PlaceholderText = "اختياري";
             foreach (var g in groups.Keys) cmbGroup.Items.Add(g);
             cmbGroup.AutoCompleteMode = AutoCompleteMode.Suggest;     // اقتراح فقط: لا يضيف حروفاً لم تُكتب
             cmbGroup.AutoCompleteSource = AutoCompleteSource.ListItems;
             txtBar.PlaceholderText = "امسح الباركود أو اكتبه (اختياري)";
-            txtSell.PlaceholderText = "اختياري";
+            txtSell.PlaceholderText = "يُحسب من سعر الشراء، أو اكتبه";
             foreach (DataRow r in Db.Query("SELECT DISTINCT Category FROM Products WHERE IFNULL(Category,'')<>'' ORDER BY Category").Rows)
                 cmbCat.Items.Add(Convert.ToString(r[0]));
             foreach (var l in new[] { lblName, lblBar, lblGroup, lblSell }) { l.AutoSize = true; l.MaximumSize = new Size(440, 0); l.Font = new Font("Segoe UI", 10, FontStyle.Bold); l.Margin = new Padding(3, 0, 3, 6); }
@@ -61,7 +68,8 @@ namespace ShopManager
             {
                 var cap = new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Right, Margin = new Padding(3, 12, 3, 3) };
                 tl.Controls.Add(cap);
-                c.Dock = DockStyle.Fill; c.Margin = new Padding(3, 6, 3, 2);
+                if (c is FlowLayoutPanel) c.Margin = new Padding(0, 3, 0, 0);
+                else { c.Dock = DockStyle.Fill; c.Margin = new Padding(3, 6, 3, 2); }
                 tl.Controls.Add(c);
                 if (warn != null) { tl.Controls.Add(new Label()); tl.Controls.Add(warn); }
                 return cap;
@@ -70,6 +78,15 @@ namespace ShopManager
             lblNameCaption = row("اسم المنتج", txtName, lblName);
             row("القسم (اختياري)", cmbCat, null);
             row("الباركود", txtBar, lblBar);
+            var costRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+            txtCost.Margin = cmbCur.Margin = new Padding(3, 3, 3, 2);
+            costRow.Controls.Add(txtCost); costRow.Controls.Add(cmbCur);
+            row("سعر الشراء", costRow, null);
+            var marginRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+            txtMargin.Margin = new Padding(3, 3, 3, 2);
+            marginRow.Controls.Add(txtMargin);
+            marginRow.Controls.Add(new Label { Text = "%", AutoSize = true, Margin = new Padding(2, 10, 3, 0), Font = big });
+            row("نسبة الربح", marginRow, null);
             row("سعر البيع (ل.س)", txtSell, lblSell);
 
             lblDone.Dock = DockStyle.Bottom; lblDone.Height = 34; lblDone.Padding = new Padding(16, 6, 16, 0);
@@ -91,7 +108,14 @@ namespace ShopManager
             txtName.TextChanged += (a, b) => CheckName();
             txtBar.TextChanged += (a, b) => CheckBarcode();
             cmbGroup.TextChanged += (a, b) => GroupChanged();
-            txtSell.TextChanged += (a, b) => CheckSell();
+            txtSell.TextChanged += (a, b) =>
+            {
+                if (!settingSell) sellManual = txtSell.Text.Trim() != "";
+                if (!settingSell && !sellManual) Recalc(); else CheckSell();     // مسح سعر البيع يعيده محسوباً
+            };
+            txtCost.TextChanged += (a, b) => Recalc();
+            cmbCur.SelectedIndexChanged += (a, b) => Recalc();
+            txtMargin.TextChanged += (a, b) => Recalc();
             Shown += (a, b) => txtName.Focus();
             GroupChanged(); CheckName(); CheckBarcode();
         }
@@ -124,7 +148,18 @@ namespace ShopManager
                     var r = p.Rows[0];
                     gCount = Convert.ToInt32(r["N"]); gCost = Db.D(r["CostPrice"]); gCur = Convert.ToString(r["CostCurrency"]) == "USD" ? "USD" : "SYP";
                     gMargin = r["Margin"] is DBNull ? -1 : Db.D(r["Margin"]); gSell = Db.D(r["SellPrice"]);
-                    txtSell.Text = gSell > 0 ? gSell.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) : "";
+                    // تعبئة سعر الصنف الرئيسي كاملاً: الشراء والعملة والنسبة والبيع
+                    var inv = System.Globalization.CultureInfo.InvariantCulture;
+                    settingSell = true;
+                    try
+                    {
+                        txtCost.Text = gCost > 0 ? gCost.ToString("0.###", inv) : "";
+                        cmbCur.SelectedIndex = gCur == "USD" ? 1 : 0;
+                        txtMargin.Text = (gMargin >= 0 ? gMargin : ProductsForm.DefaultProfitMargin).ToString("0.##%", inv).TrimEnd('%');
+                        txtSell.Text = gSell > 0 ? gSell.ToString("0.##", inv) : "";
+                    }
+                    finally { settingSell = false; }
+                    sellManual = gMargin < 0 && gSell > 0;
                 }
                 if (groups[GroupName].Value != "") cmbCat.Text = groups[GroupName].Value;
                 Mark(lblGroup, "صنف رئيسي موجود، له " + gCount + " تفريعة. السعر مشترك بينها.", false, true);
@@ -133,12 +168,61 @@ namespace ShopManager
             CheckName(); CheckSell();
         }
 
+        // ---------------- السعر: شراء (ليرة/دولار) + نسبة ربح ← بيع ----------------
+        string Cur => cmbCur.SelectedIndex == 1 ? "USD" : "SYP";
+
+        /// <summary>نسبة الربح المكتوبة (15 = 15%) ككسر، أو -1 إن كانت غير صحيحة. فارغة = 15%.</summary>
+        double MarginFraction
+        {
+            get
+            {
+                string t = txtMargin.Text.Trim().TrimEnd('%').Trim();
+                if (t == "") return ProductsForm.DefaultProfitMargin;
+                double v = Db.Num(t);
+                return v < 0 || (v == 0 && t.Trim('0', '.', '٠') != "") ? -1 : v / 100.0;
+            }
+        }
+
+        /// <summary>سعر البيع يُحسب فوراً من الشراء والعملة والنسبة، ما لم يكتبه المستخدم بنفسه.</summary>
+        void Recalc()
+        {
+            if (!sellManual)
+            {
+                double cost = Db.Num(txtCost.Text), m = MarginFraction;
+                settingSell = true;
+                try { txtSell.Text = cost > 0 && m >= 0 ? Db.AutoPrice(cost, Cur, m, Db.Rate).ToString("0", System.Globalization.CultureInfo.InvariantCulture) : ""; }
+                finally { settingSell = false; }
+            }
+            CheckSell();
+        }
+
+        /// <summary>السعر النهائي الذي سيُحفظ: (شراء، عملة، نسبة، بيع). النسبة -1 = سعر بيع ثابت.</summary>
+        void FinalPrice(out double cost, out string cur, out double margin, out double sell)
+        {
+            cost = Db.Num(txtCost.Text); cur = Cur; sell = Db.Num(txtSell.Text);
+            double m = MarginFraction;
+            if (cost > 0 && !sellManual && m >= 0) { margin = m; sell = Db.AutoPrice(cost, cur, m, Db.Rate); }
+            else if (sell > 0) margin = -1;
+            else margin = m >= 0 ? m : ProductsForm.DefaultProfitMargin;    // بلا سعر الآن: يُحسب بهذه النسبة عند إدخال سعر الشراء لاحقاً
+        }
+
         void CheckSell()
         {
-            if (GroupId == null || gCount == 0) { Mark(lblSell, "", false); return; }
-            double v = Db.Num(txtSell.Text);
-            if (txtSell.Text.Trim() == "" || Math.Abs(v - gSell) < 1e-9) Mark(lblSell, "✓ سعر الصنف الرئيسي", false, true);
-            else Mark(lblSell, "⚠ سيتغيّر سعر كل تفريعات \"" + GroupName + "\" (" + gCount + ") إلى " + v.ToString("N0") + ".", false);
+            if (MarginFraction < 0) { Mark(lblSell, "⛔ نسبة الربح غير صحيحة (اكتب رقماً مثل 15).", true); return; }
+            FinalPrice(out double cost, out string cur, out double margin, out double sell);
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            string how = margin >= 0 && cost > 0
+                ? "✓ ربح " + (margin * 100).ToString("0.##", inv) + "%" + (cur == "USD" ? " بسعر الصرف " + Db.Rate.ToString("0.##", inv) + "، ويتغيّر سعر البيع مع سعر الصرف." : ".")
+                : sell > 0 ? "سعر بيع ثابت (كتبته بنفسك). امسحه ليُحسب من سعر الشراء والنسبة."
+                : "بلا سعر الآن: يُسعَّر لاحقاً بنسبة " + (margin * 100).ToString("0.##", inv) + "% عند إدخال سعر الشراء.";
+            if (GroupId != null && gCount > 0)
+            {
+                bool same = Math.Abs(sell - gSell) < 1e-9 && Math.Abs(cost - gCost) < 1e-9 && cur == gCur && Math.Abs(margin - gMargin) < 1e-9;
+                if (same) { Mark(lblSell, how + "\n✓ سعر الصنف الرئيسي.", false, true); return; }
+                Mark(lblSell, how + "\n⚠ سيتغيّر سعر كل تفريعات \"" + GroupName + "\" (" + gCount + ") إلى " + sell.ToString("N0") + ".", false);
+                return;
+            }
+            Mark(lblSell, how, false, margin >= 0 && cost > 0);
         }
 
         // ---------------- الفحص أثناء الكتابة ----------------
@@ -199,22 +283,15 @@ namespace ShopManager
             CheckName(); CheckBarcode();
             if (nameBlocked) { System.Media.SystemSounds.Hand.Play(); txtName.Focus(); txtName.SelectAll(); return; }
             if (barBlocked) { System.Media.SystemSounds.Hand.Play(); txtBar.Focus(); txtBar.SelectAll(); return; }
-            string sell = txtSell.Text.Trim();
-            double price = sell == "" ? 0 : Db.Num(sell);
-            if (sell != "" && price < 0) { UI.Warn(this, "سعر البيع غير صحيح."); txtSell.Focus(); return; }
+            if (MarginFraction < 0) { UI.Warn(this, "نسبة الربح غير صحيحة. اكتب رقماً مثل 15."); txtMargin.Focus(); txtMargin.SelectAll(); return; }
+            if (Db.Num(txtCost.Text) < 0 || Db.Num(txtSell.Text) < 0) { UI.Warn(this, "السعر غير صحيح."); return; }
+            // السعر: من خانات الشراء والعملة والنسبة والبيع. مع صنف رئيسي موجود يصبح سعر كل تفريعاته
+            FinalPrice(out double cost, out string cur, out double margin, out double price);
             string cat = cmbCat.Text.Trim();
             string bc = txtBar.Text.Trim();
             int id;
             string group = GroupName;
             int? gid0 = GroupId;
-            // السعر: بلا صنف رئيسي كما كان. مع صنف موجود: سعره كاملاً، أو السعر المكتوب إن غُيّر (فيتغيّر للكل)
-            double cost = 0, margin = price > 0 ? -1 : ProductsForm.DefaultProfitMargin; string cur = "SYP";   // بسعر مكتوب: ثابت. بلا سعر: 15% تُحسب عند إدخال سعر الشراء
-            if (gid0 != null && gCount > 0)
-            {
-                bool same = sell == "" || Math.Abs(price - gSell) < 1e-9;
-                cost = gCost; cur = gCur;
-                if (same) { price = gSell; margin = gMargin; } else margin = -1;
-            }
             try
             {
                 using (var c = Db.Open())
@@ -249,7 +326,11 @@ namespace ShopManager
             onAdded(id);
             System.Media.SystemSounds.Beep.Play();
             lblDone.Text = "✓ أُضيف: " + name + (bc != "" ? " (" + bc + ")" : "") + "   |   أُضيف في هذه النافذة: " + added;
-            txtName.Clear(); txtBar.Clear(); txtSell.Clear();     // القسم والصنف الرئيسي يبقيان للمنتج التالي
+            // للمنتج التالي: يبقى القسم والصنف الرئيسي والعملة والنسبة، ويُفرَّغ الباقي
+            txtName.Clear(); txtBar.Clear();
+            settingSell = true;
+            try { txtCost.Clear(); txtSell.Clear(); } finally { settingSell = false; }
+            sellManual = false;
             GroupChanged();                                        // يعيد تعبئة سعر الصنف الرئيسي (وقد يكون تغيّر للتو)
             txtName.Focus();
         }
