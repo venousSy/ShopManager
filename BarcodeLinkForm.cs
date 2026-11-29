@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Drawing;
@@ -19,6 +19,7 @@ namespace ShopManager
         readonly Label lblCount = new Label();
         readonly DataGridView grid = new DataGridView();
         readonly ListBox lstDone = new ListBox();
+        readonly Button btnNew = new Button();
         readonly UndoStack undo = new UndoStack();
 
         DataTable all;              // كل الأصناف (Id, Name, Category, Barcode, SellPrice)
@@ -32,16 +33,25 @@ namespace ShopManager
             WindowState = FormWindowState.Maximized;
             KeyPreview = true;
 
-            var top = new Panel { Dock = DockStyle.Top, Height = 170, Padding = new Padding(16, 10, 16, 6), BackColor = Color.FromArgb(235, 242, 250) };
+            var top = new Panel { Dock = DockStyle.Top, Height = 180, Padding = new Padding(16, 10, 16, 6), BackColor = Color.FromArgb(235, 242, 250) };
             lblPrompt.Dock = DockStyle.Top; lblPrompt.Height = 44;
             lblPrompt.Font = new Font("Segoe UI", 16, FontStyle.Bold);
             txt.Dock = DockStyle.Top;
             txt.Font = new Font("Segoe UI", 22);
-            lblResult.Dock = DockStyle.Bottom; lblResult.Height = 40;
+            var resultRow = new Panel { Dock = DockStyle.Bottom, Height = 50, Padding = new Padding(0, 6, 0, 0) };
+            lblResult.Dock = DockStyle.Fill;
             lblResult.Font = new Font("Segoe UI", 14, FontStyle.Bold);
+            btnNew.Text = "لم أجده: منتج جديد بهذا الباركود (F2)";
+            btnNew.Dock = DockStyle.Right; btnNew.AutoSize = true;
+            btnNew.Font = new Font("Segoe UI", 12, FontStyle.Bold);
+            btnNew.BackColor = Color.FromArgb(214, 238, 214);
+            btnNew.TabStop = false;
+            btnNew.Click += (a, b) => NewProduct();
+            resultRow.Controls.Add(lblResult);
+            resultRow.Controls.Add(btnNew);
             top.Controls.Add(txt);
             top.Controls.Add(lblPrompt);
-            top.Controls.Add(lblResult);
+            top.Controls.Add(resultRow);
 
             UI.SetupGrid(grid, true);
             grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
@@ -67,7 +77,7 @@ namespace ShopManager
             {
                 Dock = DockStyle.Bottom, Height = 56, Padding = new Padding(10, 6, 10, 0),
                 Text = "امسح القطعة ← اكتب حرفين أو ثلاثة من اسمها ← Enter يربط الصنف الأول (أو اختر بالأسهم ↑↓). " +
-                       "Esc يلغي القطعة الحالية. الأصناف التي عليها باركود تظهر بالرمادي."
+                       "لم تجده؟ F2 يضيفه منتجاً جديداً أو تفريعة (نكهة) من صنف رئيسي. Esc يلغي القطعة. الأصناف التي عليها باركود بالرمادي."
             };
 
             Controls.Add(grid);
@@ -116,6 +126,7 @@ namespace ShopManager
             lblPrompt.ForeColor = Color.FromArgb(31, 78, 120);
             txt.BackColor = Color.White;
             txt.Clear();
+            btnNew.Visible = false;
             ShowResult(message, ok);
             grid.DataSource = null;
             txt.Focus();
@@ -140,10 +151,11 @@ namespace ShopManager
                 return;
             }
             pending = code;
-            lblPrompt.Text = "② الباركود " + code + " جديد: اكتب اسم الصنف ثم Enter";
+            lblPrompt.Text = "② الباركود " + code + " جديد: اكتب اسم الصنف ثم Enter (أو F2 لمنتج جديد)";
             lblPrompt.ForeColor = Color.FromArgb(160, 80, 0);
             txt.BackColor = Color.FromArgb(255, 248, 225);
             txt.Clear();
+            btnNew.Visible = true;
             ShowResult("", true);
             Filter();
             txt.Focus();
@@ -188,6 +200,11 @@ namespace ShopManager
                 if (pending == null || LooksLikeBarcode(s)) { Scanned(s); return; }
                 LinkSelected();
             }
+            else if (e.KeyCode == Keys.F2 && pending != null)
+            {
+                e.Handled = e.SuppressKeyPress = true;
+                NewProduct();
+            }
             else if (e.KeyCode == Keys.Escape && pending != null)
             {
                 e.Handled = e.SuppressKeyPress = true;
@@ -205,7 +222,8 @@ namespace ShopManager
         void LinkSelected()
         {
             if (pending == null) return;
-            if (grid.CurrentRow == null) { ShowResult("لا يوجد صنف مطابق. جرّب حروفاً أخرى من الاسم، أو Esc للتخطي.", false); txt.Focus(); return; }
+            // لا يوجد صنف مطابق: نعرض إضافته كمنتج جديد مباشرة
+            if (grid.CurrentRow == null) { NewProduct(); return; }
             int id = Convert.ToInt32(grid.CurrentRow.Cells["Id"].Value);
             string name = Convert.ToString(grid.CurrentRow.Cells["Name"].Value);
             string old = Convert.ToString(Db.Scalar("SELECT IFNULL(Barcode,'') FROM Products WHERE Id=@p0", id));
@@ -225,6 +243,22 @@ namespace ShopManager
             System.Media.SystemSounds.Beep.Play();
             UpdateCount();
             WaitForScan("✓ رُبط " + code + " بالصنف: " + name);
+        }
+
+        /// <summary>الباركود لصنف غير موجود: منتج جديد أو تفريعة من صنف رئيسي، يُحفظ ويُربط به الباركود مباشرة.</summary>
+        void NewProduct()
+        {
+            if (pending == null) return;
+            string typed = LooksLikeBarcode(txt.Text) ? "" : txt.Text;
+            using (var dlg = new ScanNewProductDialog(pending, typed))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) { txt.Focus(); return; }
+                undo.Push(dlg.CreatedName, dlg.Undo);
+                lstDone.Items.Insert(0, "＋ " + dlg.CreatedName + "  ←  " + pending);
+                System.Media.SystemSounds.Beep.Play();
+                LoadProducts();
+                WaitForScan(dlg.Summary);
+            }
         }
 
         void DoUndo()

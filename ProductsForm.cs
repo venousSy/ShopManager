@@ -14,6 +14,9 @@ namespace ShopManager
     public class ProductsForm : Form
     {
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+        /// <summary>GroupId (الصنف الرئيسي للتفريعات) مخفي في الجدول ولا يُعدَّل منه.</summary>
+        const string Cols = "Id,Name,Barcode,Category,CostPrice,CostCurrency,Margin,SellPrice,Stock,MinStock,ProdDate,ExpiryDate,GroupId";
+        static readonly string[] PriceCols = { "CostPrice", "CostCurrency", "Margin", "SellPrice" };
 
         SQLiteConnection conn;
         readonly SQLiteDataAdapter ad;
@@ -39,6 +42,13 @@ namespace ShopManager
             grid.CellFormatting += (a, e) =>
             {
                 if (e.RowIndex < 0 || grid.Columns["ExpiryDate"] == null) return;
+                // تفريعات صنف رئيسي: خلايا السعر بلون مميز لأن تعديلها يغيّر سعر كل التفريعات
+                string cn = grid.Columns[e.ColumnIndex].Name;
+                if (Array.IndexOf(PriceCols, cn) >= 0 && grid.Columns["GroupId"] != null && !Blank(grid.Rows[e.RowIndex].Cells["GroupId"].Value))
+                {
+                    e.CellStyle.BackColor = Color.FromArgb(236, 230, 250);
+                    grid.Rows[e.RowIndex].Cells[e.ColumnIndex].ToolTipText = "سعر مشترك: تعديله يغيّر سعر كل تفريعات هذا الصنف الرئيسي عند الحفظ.";
+                }
                 var st = ExpiryUtil.Of(grid.Rows[e.RowIndex].Cells["ExpiryDate"].Value);
                 if (st == ExpiryUtil.State.Expired) e.CellStyle.BackColor = ExpiryUtil.ExpiredBack;
                 else if (st == ExpiryUtil.State.Soon) e.CellStyle.BackColor = ExpiryUtil.SoonBack;
@@ -73,14 +83,15 @@ namespace ShopManager
             lblInfo.Text = "اكتب في الجدول مباشرة ثم اضغط (حفظ التعديلات). عملة الشراء: USD أو SYP. " +
                            "نسبة الربح: 0.15 تعني 15% فيُحسب سعر البيع تلقائياً ويتغيّر مع سعر الصرف للأصناف المشتراة بالدولار. " +
                            "اتركها -1 لسعر بيع ثابت. وتعديلك يدوياً لسعر البيع يجعله ثابتاً. القسم اختياري. الباركود يُحفظ فور كتابته أو مسحه. " +
-                           "تاريخ الإنتاج والانتهاء اختياريان (مثل 15/3/2027 أو 3/2027): المنتهي بالأحمر والقريب بالبرتقالي.";
+                           "تاريخ الإنتاج والانتهاء اختياريان (مثل 15/3/2027 أو 3/2027): المنتهي بالأحمر والقريب بالبرتقالي. " +
+                           "خلايا السعر البنفسجية = تفريعات صنف رئيسي سعرها مشترك: تعديل سعر واحدة يغيّر الكل.";
 
             Controls.Add(grid);
             Controls.Add(lblInfo);
             Controls.Add(bar);
 
             conn = Db.Open();
-            ad = new SQLiteDataAdapter("SELECT Id,Name,Barcode,Category,CostPrice,CostCurrency,Margin,SellPrice,Stock,MinStock,ProdDate,ExpiryDate FROM Products ORDER BY Category, Name", conn);
+            ad = new SQLiteDataAdapter("SELECT " + Cols + " FROM Products ORDER BY Category, Name", conn);
             // التحديث بالمعرّف فقط (لا مقارنة بكل القيم القديمة) حتى لا يفشل الحفظ لأن البيع غيّر المخزون؛
             // المخزون نفسه يُحدَّث من قاعدة البيانات قبل الحفظ في RefreshUntouchedStock.
             cb = new SQLiteCommandBuilder(ad) { ConflictOption = ConflictOption.OverwriteChanges };
@@ -245,7 +256,7 @@ namespace ShopManager
         /// <summary>يضيف صنفاً حُفظ للتو في القاعدة إلى الجدول كصف محفوظ (لا يُعاد حفظه)، مع إمكانية التراجع.</summary>
         void AddSavedRow(int id)
         {
-            var t = Db.Query("SELECT Id,Name,Barcode,Category,CostPrice,CostCurrency,Margin,SellPrice,Stock,MinStock,ProdDate,ExpiryDate FROM Products WHERE Id=@p0", id);
+            var t = Db.Query("SELECT " + Cols + " FROM Products WHERE Id=@p0", id);
             if (t.Rows.Count == 0) return;
             DataRow row;
             suspend = true;
@@ -417,6 +428,7 @@ namespace ShopManager
             };
             foreach (var kv in heads) if (grid.Columns[kv.Key] != null) grid.Columns[kv.Key].HeaderText = kv.Value;
             grid.Columns["Id"].ReadOnly = true;
+            grid.Columns["GroupId"].Visible = false;
             grid.Columns["Id"].FillWeight = 30;
             grid.Columns["Name"].FillWeight = 170;
             grid.Columns["Category"].FillWeight = 80;
@@ -520,7 +532,7 @@ namespace ShopManager
                 suspend = true;
                 try
                 {
-                    Normalize(); RefreshUntouchedStock();
+                    Normalize(); RefreshUntouchedStock(); SyncGroupPrices();
                     FreshConnection();
                     try { ad.Update(tbl); }
                     catch (SQLiteException ex1) when (ex1.ResultCode != SQLiteErrorCode.Constraint)
@@ -567,13 +579,47 @@ namespace ShopManager
             foreach (DataRow r in tbl.Rows)
             {
                 if (r.RowState != DataRowState.Modified) continue;
-                foreach (var col in new[] { "Stock", "Barcode" })
+                foreach (var col in new[] { "Stock", "Barcode", "GroupId" })
                 {
                     if (!Equals(r[col, DataRowVersion.Original], r[col, DataRowVersion.Current])) continue;
                     object cur = Db.Scalar("SELECT " + col + " FROM Products WHERE Id=@p0", r["Id"]);
                     if (cur == null || (cur is DBNull && col == "Stock")) continue;
                     r[col] = cur;
                 }
+                // والسعر إن لم يمسّه المستخدم: قد يكون تغيّر بفاتورة شراء أو من تفريعة أخرى؛ كتابة القديم كانت ستعيده (ولكل التفريعات)
+                bool priceTouched = false;
+                foreach (var col in PriceCols)
+                    if (!Equals(r[col, DataRowVersion.Original], r[col, DataRowVersion.Current])) priceTouched = true;
+                if (priceTouched) continue;
+                var now = Db.Query("SELECT CostPrice,CostCurrency,Margin,SellPrice FROM Products WHERE Id=@p0", r["Id"]);
+                if (now.Rows.Count == 1) foreach (var col in PriceCols) r[col] = now.Rows[0][col];
+            }
+        }
+
+        /// <summary>
+        /// تفريعات الصنف الرئيسي سعرها واحد: إن عُدّل سعر إحداها في الجدول يُنسخ لأخواتها في الجدول قبل الحفظ
+        /// (وإلا قد يحفظ صف أخت معدّل في عمود آخر سعرها القديم فيعيده المُشغّل للجميع).
+        /// </summary>
+        void SyncGroupPrices()
+        {
+            var source = new Dictionary<long, DataRow>();
+            foreach (DataRow r in tbl.Rows)
+            {
+                if (r.RowState != DataRowState.Modified && r.RowState != DataRowState.Added) continue;
+                if (Blank(r["GroupId"])) continue;
+                bool touched = r.RowState == DataRowState.Added;
+                if (!touched)
+                    foreach (var col in PriceCols)
+                        if (!Equals(r[col, DataRowVersion.Original], r[col, DataRowVersion.Current])) touched = true;
+                if (touched) source[Convert.ToInt64(r["GroupId"])] = r;
+            }
+            if (source.Count == 0) return;
+            foreach (DataRow r in tbl.Rows)
+            {
+                if (!Live(r) || Blank(r["GroupId"])) continue;
+                if (!source.TryGetValue(Convert.ToInt64(r["GroupId"]), out DataRow src) || src == r) continue;
+                foreach (var col in PriceCols)
+                    if (!Equals(r[col], src[col])) r[col] = src[col];
             }
         }
 

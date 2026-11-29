@@ -445,6 +445,20 @@ namespace ShopManager
                 Exec("ALTER TABLE Products ADD COLUMN ProdDate TEXT");
                 Exec("ALTER TABLE Products ADD COLUMN ExpiryDate TEXT");
             }
+            // التفريعات: صنف رئيسي (مثل "عصير سلس بلور") له تفريعات (برتقال، جوافة...)، كل تفريعة صنف عادي
+            // بمخزونه وباركوده، والسعر مشترك: تعديل سعر أي تفريعة (من أي شاشة) يُنسخ لكل أخواتها بالمُشغّل.
+            Exec("CREATE TABLE IF NOT EXISTS ProductGroups(Id INTEGER PRIMARY KEY AUTOINCREMENT, Name TEXT NOT NULL UNIQUE, Category TEXT)");
+            bool hasGroup = false;
+            foreach (DataRow r in Query("PRAGMA table_info(Products)").Rows)
+                if (Convert.ToString(r["name"]) == "GroupId") hasGroup = true;
+            if (!hasGroup) Exec("ALTER TABLE Products ADD COLUMN GroupId INTEGER");
+            Exec("CREATE INDEX IF NOT EXISTS ix_products_group ON Products(GroupId)");
+            Exec("CREATE TRIGGER IF NOT EXISTS tr_products_group_price AFTER UPDATE OF CostPrice, CostCurrency, Margin, SellPrice ON Products " +
+                 "WHEN NEW.GroupId IS NOT NULL BEGIN " +
+                 "UPDATE Products SET CostPrice=NEW.CostPrice, CostCurrency=NEW.CostCurrency, Margin=NEW.Margin, SellPrice=NEW.SellPrice " +
+                 "WHERE GroupId=NEW.GroupId AND Id<>NEW.Id AND (IFNULL(CostPrice,0)<>IFNULL(NEW.CostPrice,0) OR IFNULL(CostCurrency,'')<>IFNULL(NEW.CostCurrency,'') " +
+                 "OR IFNULL(Margin,-1)<>IFNULL(NEW.Margin,-1) OR IFNULL(SellPrice,0)<>IFNULL(NEW.SellPrice,0)); END");
+
             if (!hasCur) Exec("ALTER TABLE Payments ADD COLUMN Currency TEXT DEFAULT 'SYP'");
             if (!hasRate) Exec("ALTER TABLE Payments ADD COLUMN Rate REAL DEFAULT 1");
 
