@@ -205,6 +205,8 @@ namespace ShopManager
             {
                 try
                 {
+                    // مزامنة سعر التفريعات متوقفة طوال التراجع (داخل نفس المعاملة فلا يراها أحد)
+                    if (table == "Products") ExecTx(c, tx, "INSERT OR REPLACE INTO Settings(K,V) VALUES('group_sync_off','1')");
                     foreach (var kv in a)
                         if (!b.ContainsKey(kv.Key))
                             ExecTx(c, tx, "DELETE FROM " + table + " WHERE " + key + "=@p0", kv.Value[key]);
@@ -227,6 +229,7 @@ namespace ShopManager
                                 br[col.ColumnName] is DBNull ? null : br[col.ColumnName], br[key]);
                         }
                     }
+                    if (table == "Products") ExecTx(c, tx, "DELETE FROM Settings WHERE K='group_sync_off'");
                     tx.Commit();
                 }
                 catch { tx.Rollback(); throw; }
@@ -453,8 +456,11 @@ namespace ShopManager
                 if (Convert.ToString(r["name"]) == "GroupId") hasGroup = true;
             if (!hasGroup) Exec("ALTER TABLE Products ADD COLUMN GroupId INTEGER");
             Exec("CREATE INDEX IF NOT EXISTS ix_products_group ON Products(GroupId)");
-            Exec("CREATE TRIGGER IF NOT EXISTS tr_products_group_price AFTER UPDATE OF CostPrice, CostCurrency, Margin, SellPrice ON Products " +
-                 "WHEN NEW.GroupId IS NOT NULL BEGIN " +
+            // الإصدار 2: لا يعمل أثناء التراجع (Settings.group_sync_off)، لأن التراجع يعيد كل صف لقيمته بدقة،
+            // ونسخ السعر في منتصفه كان يوزّعه على مجموعة كان المنتج فيها مؤقتاً.
+            Exec("DROP TRIGGER IF EXISTS tr_products_group_price");
+            Exec("CREATE TRIGGER IF NOT EXISTS tr_products_group_price_v2 AFTER UPDATE OF CostPrice, CostCurrency, Margin, SellPrice ON Products " +
+                 "WHEN NEW.GroupId IS NOT NULL AND NOT EXISTS (SELECT 1 FROM Settings WHERE K='group_sync_off') BEGIN " +
                  "UPDATE Products SET CostPrice=NEW.CostPrice, CostCurrency=NEW.CostCurrency, Margin=NEW.Margin, SellPrice=NEW.SellPrice " +
                  "WHERE GroupId=NEW.GroupId AND Id<>NEW.Id AND (IFNULL(CostPrice,0)<>IFNULL(NEW.CostPrice,0) OR IFNULL(CostCurrency,'')<>IFNULL(NEW.CostCurrency,'') " +
                  "OR IFNULL(Margin,-1)<>IFNULL(NEW.Margin,-1) OR IFNULL(SellPrice,0)<>IFNULL(NEW.SellPrice,0)); END");

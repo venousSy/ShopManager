@@ -66,6 +66,9 @@ namespace ShopManager
             btnAdd.BackColor = Color.FromArgb(214, 238, 214);
             btnAdd.Font = new Font("Segoe UI", 11, FontStyle.Bold);
             bar.Controls.Add(btnAdd);
+            var btnVar = MakeBtn("تفريعات / ربط بصنف رئيسي", (a, b) => OpenVariants());
+            btnVar.BackColor = Color.FromArgb(236, 230, 250);
+            bar.Controls.Add(btnVar);
             bar.Controls.Add(MakeBtn("حفظ التعديلات", (a, b) => SaveChanges(false)));
             bar.Controls.Add(MakeBtn("حذف الصنف الحالي", (a, b) => DeleteCurrent()));
             bar.Controls.Add(MakeBtn("استيراد من CSV", (a, b) => ImportCsv()));
@@ -250,7 +253,74 @@ namespace ShopManager
             grid.EndEdit();
             using (var dlg = new AddProductDialog(n => NameOwner(n, null), n => SimilarName(n, null), c => BarcodeOwner(c, null), AddSavedRow))
                 dlg.ShowDialog(this);
+            RefreshGroupRows();
             ApplyFilter();
+        }
+
+        /// <summary>
+        /// عمود "الصنف الرئيسي" للعرض: يُضاف للجدول بعد التحميل (ليس في استعلام الحفظ، فلا يُكتب للقاعدة).
+        /// </summary>
+        void FillGroupNames(IEnumerable<DataRow> rows)
+        {
+            if (!tbl.Columns.Contains("GroupName")) tbl.Columns.Add("GroupName", typeof(string));
+            var names = new Dictionary<long, string>();
+            foreach (DataRow g in Db.Query("SELECT Id, Name FROM ProductGroups").Rows) names[Convert.ToInt64(g["Id"])] = Convert.ToString(g["Name"]);
+            foreach (DataRow r in rows)
+            {
+                if (!Live(r)) continue;
+                string v = !Blank(r["GroupId"]) && names.TryGetValue(Convert.ToInt64(r["GroupId"]), out string n) ? n : "";
+                if (!Equals(r["GroupName"], v)) r["GroupName"] = v;
+            }
+        }
+
+        /// <summary>
+        /// بعد إضافة تفريعة من نافذة "إضافة منتج" قد يتغيّر سعر أخواتها في القاعدة: نحدّث الصفوف غير المعدّلة في الجدول
+        /// (الصفوف المعدّلة يحميها RefreshUntouchedStock عند الحفظ).
+        /// </summary>
+        void RefreshGroupRows()
+        {
+            suspend = true;
+            try
+            {
+                var now = new Dictionary<long, DataRow>();
+                foreach (DataRow r in Db.Query("SELECT Id, CostPrice, CostCurrency, Margin, SellPrice, GroupId FROM Products WHERE GroupId IS NOT NULL").Rows) now[Convert.ToInt64(r["Id"])] = r;
+                foreach (DataRow r in tbl.Rows)
+                {
+                    if (r.RowState != DataRowState.Unchanged || !now.TryGetValue(Convert.ToInt64(r["Id"]), out DataRow d)) continue;
+                    foreach (var col in PriceCols.Concat(new[] { "GroupId" })) if (!Equals(r[col], d[col])) r[col] = d[col];
+                    FillGroupNames(new[] { r });
+                    r.AcceptChanges();
+                }
+            }
+            finally { suspend = false; }
+        }
+
+        /// <summary>ربط المنتجات المحددة في الجدول بصنف رئيسي، وإضافة نكهات تحته.</summary>
+        void OpenVariants()
+        {
+            grid.EndEdit();
+            try { BindingContext[tbl].EndCurrentEdit(); } catch { }
+            if (HasUnsavedEdits())
+            {
+                if (!UI.Confirm(this, "في الجدول تعديلات لم تُحفظ، وستُحفظ أولاً. متابعة؟")) return;
+                if (!SaveChanges(true)) return;
+            }
+            var ids = new List<int>();
+            foreach (DataGridViewCell cell in grid.SelectedCells)
+            {
+                var row = (cell.OwningRow.DataBoundItem as DataRowView)?.Row;
+                if (row == null || !IsSavedRow(row)) continue;
+                int id = Convert.ToInt32(row["Id"]);
+                if (!ids.Contains(id)) ids.Add(id);
+            }
+            using (var dlg = new VariantLinkDialog(ids))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                Action undoIt = dlg.Undo;
+                undo.Push("تفريعات", () => { undoIt(); Reload(); });
+                Reload();
+                lblSaved.Text = dlg.Summary;
+            }
         }
 
         /// <summary>يضيف صنفاً حُفظ للتو في القاعدة إلى الجدول كصف محفوظ (لا يُعاد حفظه)، مع إمكانية التراجع.</summary>
@@ -260,7 +330,7 @@ namespace ShopManager
             if (t.Rows.Count == 0) return;
             DataRow row;
             suspend = true;
-            try { tbl.ImportRow(t.Rows[0]); row = tbl.Rows[tbl.Rows.Count - 1]; }
+            try { tbl.ImportRow(t.Rows[0]); row = tbl.Rows[tbl.Rows.Count - 1]; FillGroupNames(new[] { row }); row.AcceptChanges(); }
             finally { suspend = false; }
             string name = Convert.ToString(row["Name"]);
             undo.Push("إضافة " + name, () =>
@@ -416,6 +486,8 @@ namespace ShopManager
                 tbl.Clear();
                 FreshConnection();
                 ad.Fill(tbl);
+                FillGroupNames(tbl.Rows.Cast<DataRow>());
+                tbl.AcceptChanges();      // اسم الصنف الرئيسي للعرض فقط: لا يُعدّ تعديلاً
             }
             finally { suspend = false; }
             grid.DataSource = tbl;
@@ -424,11 +496,16 @@ namespace ShopManager
                 { "Id", "رقم" }, { "Name", "الصنف" }, { "Barcode", "الباركود" }, { "Category", "القسم" },
                 { "CostPrice", "سعر الشراء" }, { "CostCurrency", "عملة الشراء" }, { "Margin", "نسبة الربح (0.15=15%، -1 ثابت)" },
                 { "SellPrice", "سعر البيع (ل.س)" }, { "Stock", "المخزون" }, { "MinStock", "الحد الأدنى" },
-                { "ProdDate", "تاريخ الإنتاج" }, { "ExpiryDate", "تاريخ الانتهاء" }
+                { "ProdDate", "تاريخ الإنتاج" }, { "ExpiryDate", "تاريخ الانتهاء" }, { "GroupName", "الصنف الرئيسي" }
             };
             foreach (var kv in heads) if (grid.Columns[kv.Key] != null) grid.Columns[kv.Key].HeaderText = kv.Value;
             grid.Columns["Id"].ReadOnly = true;
             grid.Columns["GroupId"].Visible = false;
+            grid.Columns["GroupName"].ReadOnly = true;
+            grid.Columns["GroupName"].FillWeight = 110;
+            grid.Columns["GroupName"].DisplayIndex = grid.Columns["Name"].DisplayIndex + 1;
+            grid.Columns["GroupName"].DefaultCellStyle.ForeColor = Color.FromArgb(90, 60, 150);
+            grid.Columns["GroupName"].ToolTipText = "للتغيير: حدد المنتجات ثم زر (تفريعات / ربط بصنف رئيسي)";
             grid.Columns["Id"].FillWeight = 30;
             grid.Columns["Name"].FillWeight = 170;
             grid.Columns["Category"].FillWeight = 80;
