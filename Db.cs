@@ -465,6 +465,19 @@ namespace ShopManager
                  "WHERE GroupId=NEW.GroupId AND Id<>NEW.Id AND (IFNULL(CostPrice,0)<>IFNULL(NEW.CostPrice,0) OR IFNULL(CostCurrency,'')<>IFNULL(NEW.CostCurrency,'') " +
                  "OR IFNULL(Margin,-1)<>IFNULL(NEW.Margin,-1) OR IFNULL(SellPrice,0)<>IFNULL(NEW.SellPrice,0)); END");
 
+            // أصناف تُسعَّر عند البيع (رصيد/وحدات، بزورات): تطلب الفاتورة المبلغ عند إضافتها، ولا يُنبَّه على مخزونها.
+            // الكلفة المحفوظة مع البيع = المبلغ ÷ (1 + نسبة الربح) فيظهر ربحها في التقارير.
+            bool hasOpen = false;
+            foreach (DataRow r in Query("PRAGMA table_info(Products)").Rows)
+                if (Convert.ToString(r["name"]) == "OpenPrice") hasOpen = true;
+            if (!hasOpen)
+            {
+                Exec("ALTER TABLE Products ADD COLUMN OpenPrice INTEGER DEFAULT 0");
+                Exec("INSERT OR IGNORE INTO Products(Name,Category,CostPrice,CostCurrency,SellPrice,Stock,MinStock,Margin) VALUES('رصيد / وحدات','متفرقات',0,'SYP',0,0,0,0.15)");
+                Exec("INSERT OR IGNORE INTO Products(Name,Category,CostPrice,CostCurrency,SellPrice,Stock,MinStock,Margin) VALUES('بزورات','نقارش ومكسرات',0,'SYP',0,0,0,0.15)");
+                Exec("UPDATE Products SET OpenPrice=1 WHERE Name IN ('رصيد / وحدات','بزورات')");
+            }
+
             if (!hasCur) Exec("ALTER TABLE Payments ADD COLUMN Currency TEXT DEFAULT 'SYP'");
             if (!hasRate) Exec("ALTER TABLE Payments ADD COLUMN Rate REAL DEFAULT 1");
 

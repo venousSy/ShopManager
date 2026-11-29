@@ -14,7 +14,13 @@ namespace ShopManager
     /// <summary>فاتورة بيع (isSale=true) أو فاتورة مشتريات (isSale=false).</summary>
     public class InvoiceForm : Form
     {
-        class Line { public int Id; public string Name; public double Qty, Price, Prev; }
+        class Line { public int Id; public string Name, Kind; public double Qty, Price, Prev, Cost; }
+
+        // نوع السطر في العمود المخفي Kind: "" صنف عادي، "open" صنف يُسعَّر عند البيع (رصيد، بزورات)،
+        // "free" بند غير مسجّل في الأصناف (Id = 0، كلفته في العمود المخفي Cost).
+        const string KindOpen = "open", KindFree = "free";
+        static string KindOf(DataGridViewRow r) { return Convert.ToString(r.Cells["Kind"].Value) ?? ""; }
+        static bool IsOpen(DataRow p) { return p.Table.Columns.Contains("OpenPrice") && Db.D(p["OpenPrice"]) == 1; }
         class Draft { public List<object[]> Rows = new List<object[]>(); public string Party, Discount, Paid, InvNo; }
 
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
@@ -105,12 +111,20 @@ namespace ShopManager
             grid.Columns.Add("Total", "المجموع"); grid.Columns["Total"].ReadOnly = true; grid.Columns["Total"].FillWeight = 18;
             grid.Columns.Add("Stock", "المخزون الحالي"); grid.Columns["Stock"].ReadOnly = true; grid.Columns["Stock"].FillWeight = 12;
             grid.Columns.Add("Prev", "سعر الشراء السابق"); grid.Columns["Prev"].ReadOnly = true; grid.Columns["Prev"].FillWeight = 16; grid.Columns["Prev"].Visible = !sale;
+            grid.Columns.Add("Kind", "Kind"); grid.Columns["Kind"].Visible = false;
+            grid.Columns.Add("Cost", "Cost"); grid.Columns["Cost"].Visible = false;
             foreach (var n in new[] { "Qty", "Price", "Total", "Stock", "Prev" })
                 grid.Columns[n].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             grid.CellValueChanged += (a, b) => Recalc();
             grid.RowsRemoved += (a, b) => Recalc();
             grid.CellEndEdit += (a, b) => txtBarcode.Focus();
-            grid.CellBeginEdit += (a, b) => PushDraft("تعديل سطر");
+            grid.CellBeginEdit += (a, b) =>
+            {
+                // بلا صلاحية الخصم: سعر الصنف العادي ثابت، أما الرصيد والبزورات والبند غير المسجّل فسعرها يُكتب عند البيع
+                if (sale && !Session.Can(Perm.Discount) && grid.Columns[b.ColumnIndex].Name == "Price" && KindOf(grid.Rows[b.RowIndex]) == "")
+                { b.Cancel = true; Status("تغيير سعر البيع يحتاج صلاحية الخصم.", true); return; }
+                PushDraft("تعديل سطر");
+            };
             grid.UserDeletingRow += (a, b) => PushDraft("حذف سطر");
 
             // الشريط العلوي
@@ -127,6 +141,12 @@ namespace ShopManager
             var btnFind = new Button { Text = "بحث (F3)", AutoSize = true, Margin = new Padding(4, 6, 4, 0) };
             btnFind.Click += (a, b) => OpenPicker(txtBarcode.Text);
             top.Controls.Add(btnFind);
+            if (sale)
+            {
+                var btnFree = new Button { Text = "بند غير مسجّل (F4)", AutoSize = true, Margin = new Padding(4, 6, 4, 0) };
+                btnFree.Click += (a, b) => AddFreeLine(txtBarcode.Text.Trim());
+                top.Controls.Add(btnFree);
+            }
 
             top.Controls.Add(UI.Lbl(sale ? "الزبون:" : "المورد:"));
             cmbParty.Width = 220;
@@ -230,7 +250,7 @@ namespace ShopManager
             {
                 txtDiscount.ReadOnly = true;
                 txtDiscount.BackColor = SystemColors.Control;
-                grid.Columns["Price"].ReadOnly = true;
+                grid.Columns["Price"].ToolTipText = "يُكتب السعر هنا فقط للرصيد والبزورات والبنود غير المسجّلة";
             }
 
             Controls.Add(grid);
@@ -258,6 +278,7 @@ namespace ShopManager
             else if (e.KeyCode == Keys.F9 && sale) { e.Handled = true; DoSave(true); }
             else if (e.KeyCode == Keys.F3) { e.Handled = true; OpenPicker(txtBarcode.Text); }
             else if (e.KeyCode == Keys.F5) { e.Handled = true; ClearForm(); }
+            else if (e.KeyCode == Keys.F4 && sale) { e.Handled = true; AddFreeLine(txtBarcode.Text.Trim()); }
             else if (e.Control && e.KeyCode == Keys.Z && !grid.IsCurrentCellInEditMode && (ActiveControl != txtBarcode || txtBarcode.Text == "") && !(ActiveControl is ComboBox))
             { e.Handled = true; e.SuppressKeyPress = true; DoUndo(); }
         }
@@ -299,6 +320,7 @@ namespace ShopManager
                 if (t.Rows.Count == 1) { Status("", false); AddProduct(t.Rows[0]); return; }
             }
             if (!sale && hits.Count == 0 && OfferNewProduct("", code)) return;
+            if (sale && hits.Count == 0) { AddFreeLine(code); return; }   // لا صنف بهذا الاسم: يُباع كبند غير مسجّل
             OpenPicker(code);
         }
 
@@ -331,6 +353,7 @@ namespace ShopManager
         void AddProduct(DataRow p, double qty = 1, double cost = -1, bool record = true)
         {
             int id = Convert.ToInt32(p["Id"]);
+            if (sale && IsOpen(p)) { AddOpenPrice(p, record); return; }
             if (record) PushDraft("إضافة صنف");
             if (sale && Db.D(p["SellPrice"]) <= 0)
                 Status("⚠ \"" + p["Name"] + "\" بلا سعر بيع (صفر). اكتب السعر قبل الحفظ، أو سعّره من شاشة الأصناف.", true);
@@ -357,6 +380,66 @@ namespace ShopManager
                                     Db.D(p["Stock"]).ToString("0.##", Inv), sale ? "" : defPrice.ToString("0.##", Inv));
             ScrollTo(idx);
             Recalc();
+        }
+
+        /// <summary>صنف يُسعَّر عند البيع (رصيد، بزورات): يُطلب المبلغ، ويُجمع مع سطره إن كان في الفاتورة.</summary>
+        void AddOpenPrice(DataRow p, bool record)
+        {
+            int id = Convert.ToInt32(p["Id"]);
+            string name = Convert.ToString(p["Name"]);
+            string s = Prompt.Ask(name, "المبلغ المطلوب من الزبون لـ \"" + name + "\" (ل.س):");
+            double amount = s == null ? 0 : Db.Num(s);
+            if (amount <= 0) { if (s != null) Status("لم يُضف \"" + name + "\": اكتب مبلغاً أكبر من صفر.", true); txtBarcode.Focus(); return; }
+            if (record) PushDraft("إضافة صنف");
+            foreach (DataGridViewRow r in grid.Rows)
+            {
+                if (Convert.ToInt32(r.Cells["Id"].Value) != id) continue;
+                double q = Db.Num(Convert.ToString(r.Cells["Qty"].Value)), old = Db.Num(Convert.ToString(r.Cells["Price"].Value));
+                r.Cells["Qty"].Value = "1";
+                r.Cells["Price"].Value = (q * old + amount).ToString("0.##", Inv);
+                ScrollTo(r.Index);
+                Status("أُضيف " + amount.ToString("N0") + " إلى سطر \"" + name + "\".", false);
+                txtBarcode.Focus();
+                return;
+            }
+            int idx = grid.Rows.Add(id, name, "1", amount.ToString("0.##", Inv), "", "—", "", KindOpen, "");
+            ScrollTo(idx);
+            Recalc();
+            Status("", false);
+            txtBarcode.Focus();
+        }
+
+        /// <summary>بند غير مسجّل في الأصناف، لهذه الفاتورة فقط.</summary>
+        void AddFreeLine(string name)
+        {
+            txtBarcode.Clear();
+            using (var d = new FreeLineDialog(name))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) { txtBarcode.Focus(); return; }
+                PushDraft("إضافة بند غير مسجّل");
+                string n = d.ItemName;
+                // نفس الاسم بنفس السعر يُجمع في سطر واحد، وبسعر مختلف يُميَّز الاسم (لتبقى المرتجعات دقيقة)
+                for (int k = 2; ; k++)
+                {
+                    DataGridViewRow same = null;
+                    foreach (DataGridViewRow r in grid.Rows)
+                        if (KindOf(r) == KindFree && Convert.ToString(r.Cells["Name"].Value) == n) same = r;
+                    if (same == null) break;
+                    if (Math.Abs(Db.Num(Convert.ToString(same.Cells["Price"].Value)) - d.Price) < 1e-9)
+                    {
+                        same.Cells["Qty"].Value = (Db.Num(Convert.ToString(same.Cells["Qty"].Value)) + d.Qty).ToString("0.##", Inv);
+                        ScrollTo(same.Index);
+                        txtBarcode.Focus();
+                        return;
+                    }
+                    n = d.ItemName + " (" + k + ")";
+                }
+                int idx = grid.Rows.Add(0, n, d.Qty.ToString("0.##", Inv), d.Price.ToString("0.##", Inv), "", "—", "", KindFree, d.Cost.ToString("0.##", Inv));
+                ScrollTo(idx);
+                Recalc();
+                Status("أُضيف البند \"" + n + "\" إلى الفاتورة فقط (ليس في قائمة الأصناف).", false);
+            }
+            txtBarcode.Focus();
         }
 
         // ---------------- صنف جديد من فاتورة المشتريات ----------------
@@ -509,8 +592,10 @@ namespace ShopManager
             if (sale) editPrevBal = Db.D(hr["PrevBal"]);
 
             DataTable it = Db.Query(sale
-                ? "SELECT si.ProductId, si.Name, si.Qty, si.UnitPrice AS Price, IFNULL(p.Stock,0) AS Stock FROM SaleItems si LEFT JOIN Products p ON p.Id=si.ProductId WHERE si.SaleId=@p0 ORDER BY si.Id"
-                : "SELECT pi.ProductId, IFNULL(pr.Name,'(صنف محذوف)') AS Name, pi.Qty, pi.UnitCost AS Price, IFNULL(pr.Stock,0) AS Stock FROM PurchaseItems pi LEFT JOIN Products pr ON pr.Id=pi.ProductId WHERE pi.PurchaseId=@p0 ORDER BY pi.Id", editId);
+                ? "SELECT si.ProductId, si.Name, si.Qty, si.UnitPrice AS Price, IFNULL(p.Stock,0) AS Stock, si.UnitCost AS Cost, " +
+                  "CASE WHEN IFNULL(si.ProductId,0)=0 THEN '" + KindFree + "' WHEN IFNULL(p.OpenPrice,0)=1 THEN '" + KindOpen + "' ELSE '' END AS Kind " +
+                  "FROM SaleItems si LEFT JOIN Products p ON p.Id=si.ProductId WHERE si.SaleId=@p0 ORDER BY si.Id"
+                : "SELECT pi.ProductId, IFNULL(pr.Name,'(صنف محذوف)') AS Name, pi.Qty, pi.UnitCost AS Price, IFNULL(pr.Stock,0) AS Stock, 0 AS Cost, '' AS Kind FROM PurchaseItems pi LEFT JOIN Products pr ON pr.Id=pi.ProductId WHERE pi.PurchaseId=@p0 ORDER BY pi.Id", editId);
 
             busy = true;
             try
@@ -520,8 +605,10 @@ namespace ShopManager
                 {
                     double q = Db.D(r["Qty"]), price = Db.D(r["Price"]), stock = Db.D(r["Stock"]);
                     double shownStock = sale ? stock + q : stock;          // المخزون المتاح لو أُلغيت هذه الفاتورة
-                    grid.Rows.Add(r["ProductId"], Convert.ToString(r["Name"]), q.ToString("0.##", Inv), price.ToString("0.##", Inv), "",
-                                  shownStock.ToString("0.##", Inv), sale ? "" : price.ToString("0.##", Inv));
+                    string kind = Convert.ToString(r["Kind"]);
+                    grid.Rows.Add(r["ProductId"] is DBNull ? 0 : r["ProductId"], Convert.ToString(r["Name"]), q.ToString("0.##", Inv), price.ToString("0.##", Inv), "",
+                                  kind == "" ? shownStock.ToString("0.##", Inv) : "—", sale ? "" : price.ToString("0.##", Inv),
+                                  kind, kind == KindFree ? Db.D(r["Cost"]).ToString("0.##", Inv) : "");
                 }
                 if (!sale)
                 {
@@ -556,7 +643,7 @@ namespace ShopManager
         {
             var d = new Draft { Party = cmbParty.Text, Discount = txtDiscount.Text, Paid = txtPaid.Text, InvNo = txtInvNo.Text };
             foreach (DataGridViewRow r in grid.Rows)
-                d.Rows.Add(new object[] { r.Cells["Id"].Value, r.Cells["Name"].Value, r.Cells["Qty"].Value, r.Cells["Price"].Value, r.Cells["Total"].Value, r.Cells["Stock"].Value, r.Cells["Prev"].Value });
+                d.Rows.Add(new object[] { r.Cells["Id"].Value, r.Cells["Name"].Value, r.Cells["Qty"].Value, r.Cells["Price"].Value, r.Cells["Total"].Value, r.Cells["Stock"].Value, r.Cells["Prev"].Value, r.Cells["Kind"].Value, r.Cells["Cost"].Value });
             return d;
         }
 
@@ -638,8 +725,10 @@ namespace ShopManager
                     sub += t;
                     if (sale)
                     {
+                        string kind = KindOf(r);
                         double st = Db.Num(Convert.ToString(r.Cells["Stock"].Value));
-                        r.DefaultCellStyle.BackColor = q > st ? Color.MistyRose : Color.White;
+                        r.DefaultCellStyle.BackColor = kind == KindFree ? Color.FromArgb(255, 250, 220)          // بند غير مسجّل
+                                                     : kind == "" && q > st ? Color.MistyRose : Color.White;
                     }
                     else
                     {
@@ -728,8 +817,10 @@ namespace ShopManager
                 double q = Db.Num(Convert.ToString(r.Cells["Qty"].Value));
                 double p = Db.Num(Convert.ToString(r.Cells["Price"].Value));
                 if (q <= 0) { UI.Warn(this, "الكمية غير صحيحة للصنف: " + r.Cells["Name"].Value); return false; }
-                if (sale && q > Db.Num(Convert.ToString(r.Cells["Stock"].Value))) overStock = true;
-                lines.Add(new Line { Id = Convert.ToInt32(r.Cells["Id"].Value), Name = Convert.ToString(r.Cells["Name"].Value), Qty = q, Price = p, Prev = Db.Num(Convert.ToString(r.Cells["Prev"].Value)) });
+                string kind = KindOf(r);
+                if (sale && kind == "" && q > Db.Num(Convert.ToString(r.Cells["Stock"].Value))) overStock = true;
+                lines.Add(new Line { Id = Convert.ToInt32(r.Cells["Id"].Value), Name = Convert.ToString(r.Cells["Name"].Value), Kind = kind, Qty = q, Price = p,
+                                     Prev = Db.Num(Convert.ToString(r.Cells["Prev"].Value)), Cost = Db.Num(Convert.ToString(r.Cells["Cost"].Value)) });
             }
             if (lines.Count == 0) { UI.Warn(this, "الفاتورة فارغة."); return false; }
 
@@ -849,7 +940,14 @@ namespace ShopManager
                         foreach (var l in lines)
                         {
                             double cost = 0;
-                            if (!oldCosts.TryGetValue(l.Id, out cost))
+                            if (l.Kind == KindFree) cost = l.Cost;
+                            else if (l.Kind == KindOpen)
+                            {
+                                // مبلغ يُحدَّد عند البيع: الكلفة = المبلغ ÷ (1 + نسبة الربح من شاشة الأصناف)
+                                double m = Db.D(Db.ScalarTx(c, tx, "SELECT IFNULL(Margin,-1) FROM Products WHERE Id=@p0", l.Id));
+                                cost = m >= 0 ? Math.Round(l.Price / (1 + m), 2) : 0;
+                            }
+                            else if (!oldCosts.TryGetValue(l.Id, out cost))
                             {
                                 cost = 0;
                                 using (var cmd = Db.Cmd(c, "SELECT CostPrice,CostCurrency FROM Products WHERE Id=@p0", new object[] { l.Id }, tx))

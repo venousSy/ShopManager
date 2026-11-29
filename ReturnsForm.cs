@@ -142,7 +142,7 @@ namespace ShopManager
             {
                 h = Db.Query("SELECT s.Id, s.Date, IFNULL(s.CustomerId,0) AS PartyId, s.Total, s.Net, IFNULL(c.Name,'نقدي') AS PName FROM Sales s LEFT JOIN Customers c ON c.Id=s.CustomerId WHERE s.Id=@p0", id);
                 it = Db.Query("SELECT si.ProductId, si.Name, si.Qty, si.UnitPrice, si.UnitCost, " +
-                              "IFNULL((SELECT SUM(ri.Qty) FROM SaleReturnItems ri JOIN SaleReturns r ON r.Id=ri.ReturnId WHERE r.SaleId=si.SaleId AND ri.ProductId=si.ProductId),0) AS Ret " +
+                              "IFNULL((SELECT SUM(ri.Qty) FROM SaleReturnItems ri JOIN SaleReturns r ON r.Id=ri.ReturnId WHERE r.SaleId=si.SaleId AND ri.ProductId=si.ProductId AND (IFNULL(si.ProductId,0)<>0 OR ri.Name=si.Name)),0) AS Ret " +   // البنود غير المسجّلة (ProductId=0) تُميَّز بالاسم
                               "FROM SaleItems si WHERE si.SaleId=@p0 ORDER BY si.Id", id);
             }
             else
