@@ -46,7 +46,7 @@ namespace ShopManager
             var big = new Font("Segoe UI", 14);
             foreach (Control c in new Control[] { txtName, cmbCat, txtBar, txtSell, cmbGroup }) c.Font = big;
             foreach (var g in groups.Keys) cmbGroup.Items.Add(g);
-            cmbGroup.AutoCompleteMode = AutoCompleteMode.SuggestAppend;
+            cmbGroup.AutoCompleteMode = AutoCompleteMode.Suggest;     // اقتراح فقط: لا يضيف حروفاً لم تُكتب
             cmbGroup.AutoCompleteSource = AutoCompleteSource.ListItems;
             txtBar.PlaceholderText = "امسح الباركود أو اكتبه (اختياري)";
             txtSell.PlaceholderText = "اختياري";

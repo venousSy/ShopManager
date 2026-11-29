@@ -76,9 +76,12 @@ namespace ShopManager
             var big = new Font("Segoe UI", 13);
             cmbGroup.Font = big; cmbGroup.Width = 420;
             foreach (var n in groups.Keys) cmbGroup.Items.Add(n);
-            cmbGroup.AutoCompleteMode = AutoCompleteMode.SuggestAppend;
+            // اقتراح فقط بلا إكمال تلقائي للنص، كي يمكن كتابة اسم صنف رئيسي جديد يشبه اسماً موجوداً
+            cmbGroup.AutoCompleteMode = AutoCompleteMode.Suggest;
             cmbGroup.AutoCompleteSource = AutoCompleteSource.ListItems;
-            lblGroup.AutoSize = true; lblGroup.Font = new Font("Segoe UI", 10, FontStyle.Bold); lblGroup.Margin = new Padding(10, 12, 3, 0);
+            // عرض ثابت: تغيّر نص هذه الملاحظة كان يعيد ترتيب الصف فيتحرك مربع الصنف الرئيسي، وويندوز عندها
+            // يكمل النص المكتوب لأول اسم مطابق ("Kiwi" ← "Kiwi Juice Big") فيستحيل كتابة اسم جديد يشبه اسماً موجوداً.
+            lblGroup.AutoSize = false; lblGroup.Size = new Size(380, 30); lblGroup.Font = new Font("Segoe UI", 10, FontStyle.Bold); lblGroup.Margin = new Padding(10, 12, 3, 0);
 
             var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(12, 10, 12, 4), WrapContents = true };
             top.Controls.Add(new Label { Text = "الصنف الرئيسي:", AutoSize = true, Margin = new Padding(3, 12, 3, 0), Font = new Font("Segoe UI", 12, FontStyle.Bold) });
@@ -130,7 +133,13 @@ namespace ShopManager
             Controls.Add(fl);
             Controls.Add(buttons);
 
-            cmbGroup.TextChanged += (a, b) => LoadItems();
+            // إعادة تحميل القائمة بعد توقف الكتابة قليلاً، لا مع كل حرف: التحميل أثناء الكتابة كان يحرّك المؤشر
+            // فتُلصق الحروف التالية بعد اسم مقترح ("Kiwi Juice Bigiwi Cola")
+            var reload = new System.Windows.Forms.Timer { Interval = 350 };
+            reload.Tick += (a, b) => { reload.Stop(); LoadItems(); };
+            cmbGroup.TextChanged += (a, b) => { reload.Stop(); reload.Start(); };
+            cmbGroup.SelectedIndexChanged += (a, b) => { reload.Stop(); LoadItems(); };
+            FormClosed += (a, b) => reload.Dispose();
             cmbPrice.SelectedIndexChanged += (a, b) => { if (!loading) { PriceInputsFromChoice(); PriceChanged(); } };
             txtCost.TextChanged += (a, b) => { if (!loading) { AutoSell(); PriceChanged(); } };
             cmbCur.SelectedIndexChanged += (a, b) => { if (!loading) { AutoSell(); PriceChanged(); } };
@@ -158,8 +167,11 @@ namespace ShopManager
 
         const string Sel = "SELECT p.Id, p.Name, p.CostPrice, p.CostCurrency, p.Margin, p.SellPrice, p.GroupId, IFNULL(g.Name,'') AS G FROM Products p LEFT JOIN ProductGroups g ON g.Id=p.GroupId ";
 
+        string loadedFor;      // اسم الصنف الرئيسي الذي حُمّلت له القائمة الظاهرة
+
         void LoadItems()
         {
+            loadedFor = GroupName;
             loading = true;
             try
             {
@@ -271,6 +283,8 @@ namespace ShopManager
             grid.EndEdit();
             string group = GroupName;
             if (group == "") { UI.Warn(this, "اختر صنفاً رئيسياً أو اكتب اسماً جديداً."); cmbGroup.Focus(); return; }
+            // كُتب الاسم وضُغط حفظ قبل تحديث القائمة: نحدّثها ليراها المستخدم قبل الحفظ
+            if (loadedFor != group) { LoadItems(); return; }
             int? gid0 = GroupId;
 
             // الأسماء: المربوطة والجديدة، فريدة ولا تتعارض مع منتجات أخرى

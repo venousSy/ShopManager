@@ -72,7 +72,7 @@ namespace ShopManager
                 groups[n] = new KeyValuePair<int, string>(Convert.ToInt32(r["Id"]), Convert.ToString(r["Category"]));
                 cmbGroup.Items.Add(n);
             }
-            cmbGroup.AutoCompleteMode = AutoCompleteMode.SuggestAppend;
+            cmbGroup.AutoCompleteMode = AutoCompleteMode.Suggest;     // اقتراح فقط: لا يضيف حروفاً لم تُكتب
             cmbGroup.AutoCompleteSource = AutoCompleteSource.ListItems;
             foreach (var l in new[] { lblName, lblGroup, lblPrice }) { l.AutoSize = true; l.MaximumSize = new Size(500, 0); l.Font = new Font("Segoe UI", 10, FontStyle.Bold); l.Margin = new Padding(3, 0, 3, 6); }
 
