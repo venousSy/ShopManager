@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Data;
 using System.Drawing;
 using System.Drawing.Printing;
@@ -17,7 +17,7 @@ namespace ShopManager
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
         public static bool Enabled { get { return Db.Get(KeyEnabled, "1") == "1"; } set { Db.Set(KeyEnabled, value ? "1" : "0"); } }
-        public static string TimeText { get { return Db.Get(KeyTime, "11:00"); } set { Db.Set(KeyTime, value); } }
+        public static string TimeText { get { return Db.Get(KeyTime, "11:15"); } set { Db.Set(KeyTime, value); } }
 
         public static bool TryParseTime(string s, out TimeSpan t)
         {
@@ -79,7 +79,7 @@ namespace ShopManager
             }
             if (!preview && IsVirtual(doc.PrinterSettings.PrinterName))
             {
-                if (automatic) return;   // لا طابعة إيصالات: لا نفتح "حفظ كملف" وحدها في الساعة 11
+                if (automatic) return;   // لا طابعة إيصالات: لا نفتح "حفظ كملف" وحدها في الساعة المحددة
                 preview = true;
             }
             doc.DefaultPageSettings.PaperSize = new PaperSize("Receipt 80mm", PaperWidth, (int)Math.Ceiling(height) + 40);
