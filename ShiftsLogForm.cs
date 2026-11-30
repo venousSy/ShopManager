@@ -146,7 +146,7 @@ namespace ShopManager
             Controls.Add(lbl);
         }
 
-        static Dictionary<string, long[]> ParseMarks(string s)
+        internal static Dictionary<string, long[]> ParseMarks(string s)
         {
             var d = new Dictionary<string, long[]>();
             foreach (var part in (s ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
@@ -161,7 +161,7 @@ namespace ShopManager
         }
 
         /// <summary>كل حركات الوردية في جدول واحد. مجموع "أثرها على الصندوق" = المتوقع بالصندوق.</summary>
-        static DataTable Moves(Dictionary<string, long[]> r)
+        internal static DataTable Moves(Dictionary<string, long[]> r)
         {
             Func<string, long[]> R = t => r.ContainsKey(t) ? r[t] : new long[] { 0, 0 };
             long[] s = R("Sales"), p = R("Payments"), e = R("Expenses"), sr = R("SaleReturns"), pu = R("Purchases"), pr = R("PurchaseReturns");

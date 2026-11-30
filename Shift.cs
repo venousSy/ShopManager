@@ -37,6 +37,9 @@ namespace ShopManager
 
         static Handover.LocalState State(SyncConfig cfg) { return cfg.Handover().LoadState(); }
 
+        /// <summary>استُلمت نسخة جديدة من الجهاز الآخر عند هذا التشغيل: تفتح الشاشة الرئيسية تقرير الاستلام.</summary>
+        public static bool JustReceived;
+
         /// <summary>يبدأ وردية جديدة: يسجّل آخر رقم في كل جدول، فكل ما بعده يُحسب على هذه الوردية.</summary>
         public static void Begin(SyncConfig cfg)
         {
@@ -126,7 +129,7 @@ namespace ShopManager
                     case ShopManager.Handover.Status.Ok:
                         if (r.ConflictFile != null)
                             UI.Warn(top, "تم الاستلام بالقوة سابقاً من هذا الجهاز أو غيره، وكانت عندك تعديلات لم تُسلَّم.\nحُفظت في:\n" + r.ConflictFile + "\nراجعها مع صاحب المحل.");
-                        if (r.Downloaded) { var s = h.LoadState(); s.ShiftStart = null; h.SaveState(s); }   // نسخة جديدة ← وردية جديدة
+                        if (r.Downloaded) { var s = h.LoadState(); s.ShiftStart = null; h.SaveState(s); JustReceived = true; }   // نسخة جديدة ← وردية جديدة + تقرير الاستلام
                         return true;
                     case ShopManager.Handover.Status.NotInitialized:
                         if (!UI.Confirm(top, "المجلد المشترك فارغ:\n" + cfg.Folder + "\n\nهل ترفع بيانات هذا الجهاز لتصبح النسخة المشتركة؟\n(افعل هذا على جهاز واحد فقط، أول مرة.)")) return false;

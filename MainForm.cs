@@ -53,6 +53,7 @@ namespace ShopManager
             AddBtn(panel, "الإعدادات  (F7)", Color.FromArgb(80, 80, 80), Perm.Admin, Keys.F7, () => Open(new SettingsForm()));
             AddBtn(panel, "سجل الورديات", Color.FromArgb(100, 40, 90), Perm.Profits, Keys.None, () => Open(new ShiftsLogForm()));
             bool sync = SyncConfig.Load().Enabled;
+            if (sync) AddBtn(panel, "تقرير الاستلام", Color.FromArgb(30, 100, 90), null, Keys.None, () => Open(new HandoverReportForm()));
             AddBtn(panel, sync ? "إغلاق الوردية وتسليم" : "إغلاق الوردية", Color.FromArgb(150, 30, 60), null, Keys.None, () =>
             {
                 // يُقرأ عند الضغط لا عند فتح البرنامج: قد يُختار مجلد المزامنة من الإعدادات أثناء التشغيل
@@ -102,7 +103,12 @@ namespace ShopManager
                     }
             };
             RefreshHeader();
-            Shown += (a, b) => CheckStaleDebts();
+            Shown += (a, b) =>
+            {
+                // بعد الاستلام من الجهاز الآخر: يظهر فوراً ما باعه وكم الصافي والربح
+                if (Shift.JustReceived) { Shift.JustReceived = false; try { Open(new HandoverReportForm()); } catch (Exception ex) { UI.Warn(this, "تعذّر فتح تقرير الاستلام: " + ex.Message); } }
+                CheckStaleDebts();
+            };
             SetupTray();
 
             // كشف أرصدة الزبائن اليومي (الساعة 23:15 بتوقيت البرنامج افتراضياً). يعمل والبرنامج مخفي قرب الساعة أيضاً.
