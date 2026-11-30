@@ -70,6 +70,14 @@ namespace ShopManager
             // عند إغلاق البرنامج والجهاز ما زال مستلماً: تذكير بالتسليم كي لا ينتظر الجهاز الآخر
             FormClosing += (a, e) =>
             {
+                // وضع الخلفية: زر الإغلاق يخفي البرنامج قرب الساعة ليبقى الماسح يعمل.
+                // الإغلاق النهائي من قائمة الأيقونة، أو بإغلاق الوردية، أو عند إطفاء ويندوز.
+                if (e.CloseReason == CloseReason.UserClosing && !exitRequested && !closingAfterHandover && BackgroundMode.Enabled)
+                {
+                    e.Cancel = true;
+                    HideToTray();
+                    return;
+                }
                 if (closingAfterHandover || !sync || !SyncConfig.Load().Handover().LoadState().Holding) return;
                 var ans = MessageBox.Show(this, "لم تُسلّم الوردية بعد، فلن يستطيع الجهاز الآخر العمل حتى تسلّمها.\n\nنعم: إغلاق الوردية وتسليم الآن\nلا: إغلاق البرنامج دون تسليم (يتابع هذا الجهاز لاحقاً)",
                     "تسليم الوردية", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1,
@@ -94,6 +102,67 @@ namespace ShopManager
             };
             RefreshHeader();
             Shown += (a, b) => CheckStaleDebts();
+            SetupTray();
+        }
+
+        // ---------------- الماسح والخلفية ----------------
+        NotifyIcon tray;
+        bool exitRequested, trayTipShown;
+
+        void SetupTray()
+        {
+            var menu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
+            menu.Items.Add("فتح البرنامج", null, (a, b) => RestoreFromTray());
+            menu.Items.Add("فاتورة بيع جديدة", null, (a, b) => { RestoreFromTray(); if (Session.Can(Perm.Sell)) OpenSale(); });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("إغلاق البرنامج نهائياً", null, (a, b) => { exitRequested = true; RestoreFromTray(); Close(); exitRequested = false; });
+            Icon icon = null;
+            try { icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            tray = new NotifyIcon { Icon = icon ?? SystemIcons.Application, ContextMenuStrip = menu, Visible = true };
+            tray.DoubleClick += (a, b) => RestoreFromTray();
+            ScanRouter.Tray = tray;
+            ScannerService.StatusChanged += UpdateTrayText;
+            FormClosed += (a, b) =>
+            {
+                ScannerService.StatusChanged -= UpdateTrayText;
+                ScannerService.Stop();
+                tray.Visible = false;
+                tray.Dispose();
+            };
+            UpdateTrayText();
+            ScannerService.Start();
+        }
+
+        void UpdateTrayText()
+        {
+            if (InvokeRequired) { BeginInvoke(new Action(UpdateTrayText)); return; }
+            if (tray == null) return;
+            string p = ScannerService.PortName;
+            tray.Text = "برنامج المحل - " + (p != null ? "الماسح متصل (" + p + ")" : "الماسح غير متصل بوضع USB CDC");
+        }
+
+        void HideToTray()
+        {
+            Hide();
+            if (trayTipShown) return;
+            trayTipShown = true;
+            tray.BalloonTipTitle = "البرنامج ما زال يعمل";
+            tray.BalloonTipText = "امسح أي سلعة لتُفتح فاتورة بيع. للإغلاق النهائي: انقر الأيقونة بالزر الأيمن ← إغلاق البرنامج نهائياً.";
+            tray.BalloonTipIcon = ToolTipIcon.Info;
+            tray.ShowBalloonTip(5000);
+        }
+
+        void RestoreFromTray()
+        {
+            Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Maximized;
+            Activate();
+        }
+
+        /// <summary>تفتح نافذة (مثل فواتير البيع) من الماسح والشاشة الرئيسية مخفية قرب الساعة.</summary>
+        public void ShowPageFromTray(Form f)
+        {
+            Open(f);
         }
 
         /// <summary>عند فتح البرنامج: ينبّه إلى الديون التي مضى عليها أكثر من N يوم بلا حركة ويجمّدها.</summary>
@@ -156,7 +225,7 @@ namespace ShopManager
             }
             Hide();
             bool ok = LoginForm.Run();
-            if (!ok) { closingAfterHandover = false; Close(); return; }
+            if (!ok) { closingAfterHandover = false; exitRequested = true; Close(); return; }
             Show();
             ApplyPermissions();
             RefreshHeader();

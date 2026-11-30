@@ -12,7 +12,7 @@ using System.Windows.Forms;
 namespace ShopManager
 {
     /// <summary>فاتورة بيع (isSale=true) أو فاتورة مشتريات (isSale=false).</summary>
-    public class InvoiceForm : Form
+    public class InvoiceForm : Form, IScanTarget
     {
         class Line { public int Id; public string Name, Kind; public double Qty, Price, Prev, Cost; public bool Gift; }
 
@@ -87,6 +87,15 @@ namespace ShopManager
         public event Action Changed;
         public bool HasLines { get { return grid.Rows.Count > 0; } }
         public void FocusBarcode() { txtBarcode.Focus(); }
+
+        /// <summary>باركود من الماسح (وضع USB CDC): يُضاف إلى هذه الفاتورة أينما كان المؤشر فيها.</summary>
+        public void ReceiveScan(string code)
+        {
+            if (grid.IsCurrentCellInEditMode) grid.EndEdit();
+            txtBarcode.Text = code;
+            ScanEnter();
+            txtBarcode.Focus();
+        }
 
         /// <summary>
         /// عنوان التبويب الذي يميّز هذه الفاتورة عن غيرها عند البائع.

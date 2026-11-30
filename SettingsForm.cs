@@ -18,6 +18,8 @@ namespace ShopManager
         readonly ComboBox cmbPrinter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         readonly CheckBox chkAutoPrint = new CheckBox { Text = "اطبع إيصال 80mm فوراً عند حفظ أي فاتورة بيع", AutoSize = true };
         readonly CheckBox chkStockWarn = new CheckBox { Text = "نبّهني عند البيع بكمية أكبر من المخزون (أطفئه قبل الجرد)", AutoSize = true };
+        readonly CheckBox chkBackground = new CheckBox { Text = "شغّل البرنامج مع ويندوز، وزر الإغلاق يخفيه قرب الساعة (هذا الجهاز فقط)", AutoSize = true };
+        readonly Label lblScanner = new Label { AutoSize = true };
         const string DefaultPrinterLabel = "(الطابعة الافتراضية في ويندوز)";
         readonly TextBox txtSyncFolder = new TextBox();
         readonly TextBox txtMachine = new TextBox();
@@ -66,6 +68,19 @@ namespace ShopManager
             syncRow.Controls.Add(btnBrowse);
             Row(tl, "مجلد المزامنة بين الجهازين (فارغ = بلا مزامنة)", syncRow);
             Row(tl, "اسم هذا الجهاز/الوردية", txtMachine);
+            Row(tl, "البيع بالماسح والبرنامج بالخلفية", chkBackground);
+            Row(tl, "الماسح", lblScanner);
+            Action scanStatus = () =>
+            {
+                if (IsDisposed) return;
+                string p = ScannerService.PortName;
+                lblScanner.Text = p != null ? "متصل بوضع USB CDC على " + p : "غير متصل (امسح باركود USB CDC من دليل الماسح)";
+                lblScanner.ForeColor = p != null ? System.Drawing.Color.DarkGreen : System.Drawing.Color.DarkRed;
+            };
+            Action onStatus = () => { if (!IsDisposed && IsHandleCreated) BeginInvoke(scanStatus); };
+            ScannerService.StatusChanged += onStatus;
+            FormClosed += (a, b) => ScannerService.StatusChanged -= onStatus;
+            scanStatus();
 
             LoadValues();
 
@@ -137,6 +152,7 @@ namespace ShopManager
             var cfg = SyncConfig.Load();
             txtSyncFolder.Text = cfg.Folder;
             txtMachine.Text = cfg.Machine;
+            chkBackground.Checked = BackgroundMode.Enabled;
         }
 
         void DoUndo()
@@ -169,6 +185,11 @@ namespace ShopManager
             Db.Set("stock_warning", chkStockWarn.Checked ? "1" : "0");
 
             string msg = "تم الحفظ.";
+            if (chkBackground.Checked != BackgroundMode.Enabled)
+            {
+                try { BackgroundMode.Enabled = chkBackground.Checked; }
+                catch (Exception ex) { UI.Warn(this, "تعذّر تغيير التشغيل مع ويندوز: " + ex.Message); }
+            }
             var cfg = SyncConfig.Load();
             string newFolder = txtSyncFolder.Text.Trim(), newMachine = txtMachine.Text.Trim();
             if (newMachine == "") newMachine = Environment.MachineName;

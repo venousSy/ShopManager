@@ -9,7 +9,7 @@ namespace ShopManager
     /// عدة فواتير بيع مفتوحة معاً، كل زبون في تبويب: يُركن زبون ويُخدم آخر ثم يُعاد للأول.
     /// كل تبويب يحمل InvoiceForm كاملة مضمّنة (TopLevel=false) فلا تتكرر منطقها هنا.
     /// </summary>
-    public class SalesTabsForm : Form
+    public class SalesTabsForm : Form, IScanTarget
     {
         readonly TabControl tabs = new TabControl();
         int counter;
@@ -129,6 +129,24 @@ namespace ShopManager
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Maximized;
             Activate();
             AddInvoice();
+        }
+
+        /// <summary>النافذة أمام المستخدم: الصنف الممسوح يُضاف إلى الفاتورة المعروضة (نفس الزبون).</summary>
+        public void ReceiveScan(string code)
+        {
+            var inv = Current();
+            if (inv == null) { AddInvoice(); inv = Current(); }
+            inv?.ReceiveScan(code);
+        }
+
+        /// <summary>
+        /// مسح والبرنامج في الخلفية: زبون جديد. الفاتورة المفتوحة سابقاً تبقى في تبويبها ولا تضيع،
+        /// وتُستعمل فاتورة فارغة موجودة بدل فتح تبويب جديد.
+        /// </summary>
+        public void ScanIntoNewInvoice(string code)
+        {
+            AddInvoice();
+            Current()?.ReceiveScan(code);
         }
 
         void CloseCurrent()
