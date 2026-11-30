@@ -152,11 +152,14 @@ namespace ShopManager
             tray.ShowBalloonTip(5000);
         }
 
-        void RestoreFromTray()
+        void RestoreFromTray() { ShowFromTray(); }
+
+        /// <summary>يُظهر الشاشة الرئيسية أمام المستخدم سواء كانت مخفية قرب الساعة أو مصغّرة أو خلف نافذة أخرى.</summary>
+        public void ShowFromTray()
         {
             Show();
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Maximized;
-            Activate();
+            Foreground.Bring(this);
         }
 
         /// <summary>تفتح نافذة (مثل فواتير البيع) من الماسح والشاشة الرئيسية مخفية قرب الساعة.</summary>

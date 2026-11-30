@@ -21,6 +21,7 @@ namespace ShopManager
                 InvoicePrinter.SaveReceiptPng(int.Parse(args[2]), args[3]);
                 return;
             }
+            if (!SingleInstance.Claim()) return;                 // البرنامج شغال: تظهر نسخته من جانب الساعة بدل نسخة ثانية
             if (!System.IO.File.Exists(Db.DbPath)) Db.Init();   // جهاز جديد: ملف فارغ قبل الاستلام أو الرفع الأول
             if (!Shift.Startup()) return;                        // استلام ملف البيانات إن كانت المزامنة مفعّلة
             Db.Init();
