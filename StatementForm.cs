@@ -108,6 +108,12 @@ namespace ShopManager
                 var bw = new Button { Text = "إرسال الكشف على واتساب", AutoSize = true, Margin = new Padding(6, 4, 4, 0), BackColor = Color.FromArgb(214, 238, 214) };
                 bw.Click += (a, b) => SendWhatsApp();
                 bar.Controls.Add(bw);
+                var bp = new Button { Text = "🖨 طباعة الكشف", AutoSize = true, Margin = new Padding(6, 4, 4, 0) };
+                bp.Click += (a, b) => PrintStatement(false);
+                bar.Controls.Add(bp);
+                var bv = new Button { Text = "معاينة الطباعة", AutoSize = true, Margin = new Padding(6, 4, 4, 0) };
+                bv.Click += (a, b) => PrintStatement(true);
+                bar.Controls.Add(bv);
                 bar.Controls.Add(new Label
                 {
                     AutoSize = true, Margin = new Padding(16, 12, 4, 0), ForeColor = Color.DimGray,
@@ -444,6 +450,12 @@ namespace ShopManager
             var wa = new ToolStripMenuItem("إرسال الكشف على واتساب");
             wa.Click += (a, b) => SendWhatsApp();
             menu.Items.Add(wa);
+            var pr = new ToolStripMenuItem("طباعة الكشف");
+            pr.Click += (a, b) => PrintStatement(false);
+            menu.Items.Add(pr);
+            var pv = new ToolStripMenuItem("معاينة الطباعة");
+            pv.Click += (a, b) => PrintStatement(true);
+            menu.Items.Add(pv);
         }
 
         /// <summary>يطوي من أول سطر محدد إلى آخر سطر محدد. أي طيّة قديمة تتداخل معه تُدمج فيه (لا طيّات متداخلة).</summary>
@@ -482,6 +494,14 @@ namespace ShopManager
             string phone = Convert.ToString(Db.Scalar("SELECT IFNULL(Phone,'') FROM Customers WHERE Id=@p0", id));
             using (var img = WhatsApp.StatementImage(name, ImageRows(), finalSyp))
                 WhatsApp.Send(this, img, phone, "كشف حساب " + name, "كشف " + name);
+        }
+
+        /// <summary>طباعة الكشف كما يظهر (مثل صورة واتساب) على طابعة الإيصالات.</summary>
+        void PrintStatement(bool preview)
+        {
+            var rows = ImageRows();
+            if (rows.Count == 0) { UI.Info(this, "لا توجد حركات في هذا الكشف."); return; }
+            StatementPrinter.Print(this, name, rows, finalSyp, preview);
         }
 
         internal List<WhatsApp.StmtRow> ImageRows()

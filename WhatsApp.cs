@@ -121,15 +121,20 @@ namespace ShopManager
         // ---------------- صورة كشف الحساب ----------------
 
         /// <summary>صورة كشف حساب بعرض 1000 نقطة: اسم المحل، "كشف حساب"، الزبون والتاريخ، الجدول، ثم الرصيد المطلوب.</summary>
-        public static Bitmap StatementImage(string customer, List<StmtRow> rows, double balance)
+        /// <summary>إن زادت الأسطر عن الحد: آخرها فقط، مسبوقة بسطر "رصيد منقول". للصورة وللطباعة.</summary>
+        internal static List<StmtRow> CapRows(List<StmtRow> rows, int max)
         {
             var list = rows.ToList();
-            if (list.Count > MaxStatementRows)
-            {
-                var carry = list[list.Count - MaxStatementRows - 1];
-                list = list.Skip(list.Count - MaxStatementRows).ToList();
-                list.Insert(0, new StmtRow { Date = carry.Date, Text = "رصيد منقول (ما قبل هذه الحركات)", Balance = carry.Balance, Fold = true });
-            }
+            if (list.Count <= max) return list;
+            var carry = list[list.Count - max - 1];
+            list = list.Skip(list.Count - max).ToList();
+            list.Insert(0, new StmtRow { Date = carry.Date, Text = "رصيد منقول (ما قبل هذه الحركات)", Balance = carry.Balance, Fold = true });
+            return list;
+        }
+
+        public static Bitmap StatementImage(string customer, List<StmtRow> rows, double balance)
+        {
+            var list = CapRows(rows, MaxStatementRows);
             const int W = 1000;
             float h;
             using (var b0 = new Bitmap(1, 1))
