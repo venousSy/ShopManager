@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SQLite;
@@ -113,6 +113,13 @@ namespace ShopManager
             grid.Columns.Add("Prev", "سعر الشراء السابق"); grid.Columns["Prev"].ReadOnly = true; grid.Columns["Prev"].FillWeight = 16; grid.Columns["Prev"].Visible = !sale;
             grid.Columns.Add("Kind", "Kind"); grid.Columns["Kind"].Visible = false;
             grid.Columns.Add("Cost", "Cost"); grid.Columns["Cost"].Visible = false;
+            // سعر الشراء بالليرة: للبائع فقط (لا يُحفظ في الفاتورة ولا يُطبع)، ويظهر لمن يملك صلاحية رؤية التكلفة
+            grid.Columns.Add("CostSyp", "سعر الشراء (ل.س)"); grid.Columns["CostSyp"].ReadOnly = true; grid.Columns["CostSyp"].FillWeight = 15;
+            grid.Columns["CostSyp"].Visible = sale && Session.Can(Perm.Profits);
+            grid.Columns["CostSyp"].DisplayIndex = grid.Columns["Price"].DisplayIndex + 1;
+            grid.Columns["CostSyp"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            grid.Columns["CostSyp"].DefaultCellStyle.ForeColor = Color.FromArgb(0, 90, 60);
+            grid.Columns["CostSyp"].ToolTipText = "للبائع فقط، لا يُطبع للزبون";
             foreach (var n in new[] { "Qty", "Price", "Total", "Stock", "Prev" })
                 grid.Columns[n].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             grid.CellValueChanged += (a, b) => Recalc();
@@ -338,6 +345,15 @@ namespace ShopManager
             txtBarcode.Focus();
         }
 
+        /// <summary>سعر شراء الصنف بالليرة (الدولار × سعر الصرف الحالي)، منسّقاً للعرض؛ فارغ إن لم يُسجَّل.</summary>
+        static string CostSyp(DataRow p)
+        {
+            double cost = Db.D(p["CostPrice"]);
+            if (cost <= 0) return "";
+            if (Convert.ToString(p["CostCurrency"]) == "USD") cost *= Db.Rate;
+            return cost.ToString("#,0", Inv);
+        }
+
         double PurchaseCost(DataRow p)
         {
             double cost = Db.D(p["CostPrice"]);
@@ -377,7 +393,7 @@ namespace ShopManager
             double defPrice = sale ? Db.D(p["SellPrice"]) : PurchaseCost(p);
             double price = (cost >= 0) ? cost : defPrice;
             int idx = grid.Rows.Add(id, Convert.ToString(p["Name"]), qty.ToString("0.##", Inv), price.ToString("0.##", Inv), "",
-                                    Db.D(p["Stock"]).ToString("0.##", Inv), sale ? "" : defPrice.ToString("0.##", Inv));
+                                    Db.D(p["Stock"]).ToString("0.##", Inv), sale ? "" : defPrice.ToString("0.##", Inv), "", "", sale ? CostSyp(p) : "");
             ScrollTo(idx);
             Recalc();
         }
@@ -434,7 +450,8 @@ namespace ShopManager
                     }
                     n = d.ItemName + " (" + k + ")";
                 }
-                int idx = grid.Rows.Add(0, n, d.Qty.ToString("0.##", Inv), d.Price.ToString("0.##", Inv), "", "—", "", KindFree, d.Cost.ToString("0.##", Inv));
+                int idx = grid.Rows.Add(0, n, d.Qty.ToString("0.##", Inv), d.Price.ToString("0.##", Inv), "", "—", "", KindFree, d.Cost.ToString("0.##", Inv),
+                                        d.Cost > 0 ? d.Cost.ToString("#,0", Inv) : "");
                 ScrollTo(idx);
                 Recalc();
                 Status("أُضيف البند \"" + n + "\" إلى الفاتورة فقط (ليس في قائمة الأصناف).", false);
@@ -608,7 +625,8 @@ namespace ShopManager
                     string kind = Convert.ToString(r["Kind"]);
                     grid.Rows.Add(r["ProductId"] is DBNull ? 0 : r["ProductId"], Convert.ToString(r["Name"]), q.ToString("0.##", Inv), price.ToString("0.##", Inv), "",
                                   kind == "" ? shownStock.ToString("0.##", Inv) : "—", sale ? "" : price.ToString("0.##", Inv),
-                                  kind, kind == KindFree ? Db.D(r["Cost"]).ToString("0.##", Inv) : "");
+                                  kind, kind == KindFree ? Db.D(r["Cost"]).ToString("0.##", Inv) : "",
+                                  sale && kind != KindOpen && Db.D(r["Cost"]) > 0 ? Db.D(r["Cost"]).ToString("#,0", Inv) : "");   // كلفة وقت البيع
                 }
                 if (!sale)
                 {
@@ -643,7 +661,7 @@ namespace ShopManager
         {
             var d = new Draft { Party = cmbParty.Text, Discount = txtDiscount.Text, Paid = txtPaid.Text, InvNo = txtInvNo.Text };
             foreach (DataGridViewRow r in grid.Rows)
-                d.Rows.Add(new object[] { r.Cells["Id"].Value, r.Cells["Name"].Value, r.Cells["Qty"].Value, r.Cells["Price"].Value, r.Cells["Total"].Value, r.Cells["Stock"].Value, r.Cells["Prev"].Value, r.Cells["Kind"].Value, r.Cells["Cost"].Value });
+                d.Rows.Add(new object[] { r.Cells["Id"].Value, r.Cells["Name"].Value, r.Cells["Qty"].Value, r.Cells["Price"].Value, r.Cells["Total"].Value, r.Cells["Stock"].Value, r.Cells["Prev"].Value, r.Cells["Kind"].Value, r.Cells["Cost"].Value, r.Cells["CostSyp"].Value });
             return d;
         }
 
@@ -729,6 +747,9 @@ namespace ShopManager
                         double st = Db.Num(Convert.ToString(r.Cells["Stock"].Value));
                         r.DefaultCellStyle.BackColor = kind == KindFree ? Color.FromArgb(255, 250, 220)          // بند غير مسجّل
                                                      : kind == "" && q > st ? Color.MistyRose : Color.White;
+                        // سعر بيع أقل من سعر الشراء: الخانة بالأحمر
+                        double cs = Db.Num(Convert.ToString(r.Cells["CostSyp"].Value).Replace(",", ""));
+                        r.Cells["CostSyp"].Style.ForeColor = cs > 0 && p < cs ? Color.Firebrick : Color.Empty;
                     }
                     else
                     {

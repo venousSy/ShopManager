@@ -539,6 +539,9 @@ namespace ShopManager
                 FreshConnection();
                 ad.Fill(tbl);
                 FillGroupNames(tbl.Rows.Cast<DataRow>());
+                // سعر الشراء بالليرة (للعرض فقط): يُحسب من سعر الشراء والعملة وسعر الصرف الحالي، ويتحدّث فور تعديلهما
+                if (!tbl.Columns.Contains("CostSyp")) tbl.Columns.Add("CostSyp", typeof(double));
+                tbl.Columns["CostSyp"].Expression = "IIF(IsNull(CostCurrency,'SYP')='USD', IsNull(CostPrice,0)*" + Db.Rate.ToString(Inv) + ", IsNull(CostPrice,0))";
                 tbl.AcceptChanges();      // اسم الصنف الرئيسي للعرض فقط: لا يُعدّ تعديلاً
             }
             finally { suspend = false; }
@@ -548,9 +551,17 @@ namespace ShopManager
                 { "Id", "رقم" }, { "Name", "الصنف" }, { "Barcode", "الباركود" }, { "Category", "القسم" },
                 { "CostPrice", "سعر الشراء" }, { "CostCurrency", "عملة الشراء" }, { "Margin", "نسبة الربح (0.15=15%، -1 ثابت)" },
                 { "SellPrice", "سعر البيع (ل.س)" }, { "Stock", "المخزون" }, { "MinStock", "الحد الأدنى" },
-                { "ProdDate", "تاريخ الإنتاج" }, { "ExpiryDate", "تاريخ الانتهاء" }, { "GroupName", "الصنف الرئيسي" }
+                { "ProdDate", "تاريخ الإنتاج" }, { "ExpiryDate", "تاريخ الانتهاء" }, { "GroupName", "الصنف الرئيسي" },
+                { "CostSyp", "سعر الشراء (ل.س)" }
             };
             foreach (var kv in heads) if (grid.Columns[kv.Key] != null) grid.Columns[kv.Key].HeaderText = kv.Value;
+            var cs = grid.Columns["CostSyp"];
+            cs.ReadOnly = true;
+            cs.DisplayIndex = grid.Columns["CostCurrency"].DisplayIndex + 1;
+            cs.FillWeight = 75;
+            cs.DefaultCellStyle.Format = "N0";
+            cs.DefaultCellStyle.ForeColor = Color.FromArgb(0, 90, 60);
+            cs.ToolTipText = "سعر الشراء بالليرة السورية: للأصناف المسعّرة بالدولار = سعر الشراء × سعر الصرف (" + Db.Rate.ToString("0.##", Inv) + ")";
             grid.Columns["Id"].ReadOnly = true;
             grid.Columns["GroupId"].Visible = false;
             grid.Columns["GroupName"].ReadOnly = true;
