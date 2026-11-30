@@ -130,6 +130,14 @@ namespace ShopManager
             bar.Controls.Add(btnVar);
             bar.Controls.Add(MakeBtn("حفظ الآن", (a, b) => SaveChanges(false)));
             bar.Controls.Add(MakeBtn("حذف الصنف الحالي", (a, b) => DeleteCurrent()));
+            Button btnCols = null;
+            btnCols = MakeBtn("إظهار / إخفاء العواميد", (a, b) => ShowColumnMenu(btnCols, new Point(0, btnCols.Height)));
+            bar.Controls.Add(btnCols);
+            // النقر بالزر الأيمن على عنوان أي عمود يفتح نفس القائمة
+            grid.ColumnHeaderMouseClick += (a, e) =>
+            {
+                if (e.Button == MouseButtons.Right) ShowColumnMenu(grid, grid.PointToClient(Cursor.Position));
+            };
             bar.Controls.Add(MakeBtn("استيراد من CSV", (a, b) => ImportCsv()));
             bar.Controls.Add(MakeBtn("ربط الباركود بالمسح", (a, b) => UI.ShowPage(new BarcodeLinkForm(), () => { if (!IsDisposed && tbl.GetChanges() == null) Reload(); })));
             bar.Controls.Add(MakeBtn("تصدير إلى إكسل", (a, b) => ExportExcel()));
@@ -658,8 +666,83 @@ namespace ShopManager
                 grid.Columns[c].ToolTipText = "اختياري. مثل: 15/3/2027 أو 3/2027 أو 2027-03-15";
             }
             SetupCategoryColumn();
+            ApplyHiddenColumns();
             ApplyFilter();
             RestorePosition(keepId, keepRow, keepCol, keepTop);
+        }
+
+        // ---------------- إظهار وإخفاء العواميد ----------------
+        // الاختيار محفوظ في الإعدادات لكل مستخدم، فيبقى بعد إغلاق الشاشة والبرنامج.
+        // اسم الصنف لا يُخفى (هو الذي يُعرف به السطر)، وGroupId عمود داخلي مخفي دائماً.
+        static string HiddenColsKey => "products_hidden_cols_" + (Session.User?.Id ?? 0);
+
+        static bool Hideable(DataGridViewColumn c) => c.Name != "Name" && c.Name != "GroupId";
+
+        HashSet<string> LoadHiddenColumns()
+        {
+            var set = new HashSet<string>();
+            foreach (var n in Db.Get(HiddenColsKey, "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)) set.Add(n.Trim());
+            return set;
+        }
+
+        void ApplyHiddenColumns()
+        {
+            var hidden = LoadHiddenColumns();
+            foreach (DataGridViewColumn c in grid.Columns)
+                if (Hideable(c)) c.Visible = !hidden.Contains(c.Name);
+        }
+
+        void SetColumnVisible(string name, bool visible)
+        {
+            var col = grid.Columns[name];
+            if (col == null || !Hideable(col) || col.Visible == visible) return;
+            if (!visible && grid.CurrentCell != null && grid.CurrentCell.OwningColumn == col)
+            {
+                // الخانة الحالية في العمود الذي سيُخفى: ننهي الكتابة وننقل المؤشر لاسم الصنف في نفس السطر
+                grid.EndEdit();
+                try { grid.CurrentCell = grid.CurrentRow.Cells["Name"]; } catch { }
+            }
+            col.Visible = visible;
+            var hidden = new List<string>();
+            foreach (DataGridViewColumn c in grid.Columns) if (Hideable(c) && !c.Visible) hidden.Add(c.Name);
+            Db.Set(HiddenColsKey, string.Join(",", hidden));
+        }
+
+        ContextMenuStrip colMenu;
+
+        void ShowColumnMenu(Control at, Point p)
+        {
+            if (colMenu == null)
+            {
+                colMenu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes, ShowCheckMargin = true, ShowImageMargin = false, Font = new Font("Segoe UI", 11) };
+                // القائمة تبقى مفتوحة بعد كل اختيار ليُختار أكثر من عمود
+                colMenu.Closing += (a, e) => { if (e.CloseReason == ToolStripDropDownCloseReason.ItemClicked) e.Cancel = true; };
+                FormClosing += (a, e) => { if (colMenu.Visible) colMenu.Close(); };
+                FormClosed += (a, e) => colMenu.Dispose();
+            }
+            var menu = colMenu;
+            menu.Items.Clear();
+            var cols = new List<DataGridViewColumn>();
+            foreach (DataGridViewColumn c in grid.Columns) if (c.Name != "GroupId") cols.Add(c);
+            cols.Sort((x, y) => x.DisplayIndex.CompareTo(y.DisplayIndex));
+            var items = new List<ToolStripMenuItem>();
+            foreach (var c in cols)
+            {
+                string colName = c.Name;
+                var it = new ToolStripMenuItem(c.HeaderText) { Checked = c.Visible, CheckOnClick = Hideable(c), Enabled = Hideable(c) };
+                if (!Hideable(c)) it.ToolTipText = "اسم الصنف يبقى ظاهراً دائماً";
+                it.CheckedChanged += (a, e) => SetColumnVisible(colName, it.Checked);
+                items.Add(it);
+                menu.Items.Add(it);
+            }
+            menu.Items.Add(new ToolStripSeparator());
+            var all = new ToolStripMenuItem("إظهار كل العواميد");
+            all.Click += (a, e) => { foreach (var it in items) if (it.Enabled) it.Checked = true; };
+            menu.Items.Add(all);
+            var done = new ToolStripMenuItem("تم") { Font = new Font("Segoe UI", 11, FontStyle.Bold) };
+            done.Click += (a, e) => menu.Close();
+            menu.Items.Add(done);
+            menu.Show(at, p);
         }
 
         /// <summary>
