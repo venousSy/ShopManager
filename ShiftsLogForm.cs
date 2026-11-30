@@ -29,8 +29,8 @@ namespace ShopManager
             var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 62, Padding = new Padding(8), BackColor = Color.FromArgb(235, 242, 250) };
             dtFrom.Format = DateTimePickerFormat.Short; dtTo.Format = DateTimePickerFormat.Short;
             dtFrom.Margin = new Padding(4, 10, 4, 0); dtTo.Margin = new Padding(4, 10, 4, 0);
-            dtFrom.Value = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
-            dtTo.Value = DateTime.Today;
+            dtFrom.Value = new DateTime(Clock.Today.Year, Clock.Today.Month, 1);
+            dtTo.Value = Clock.Today;
             bar.Controls.Add(UI.Lbl("من:")); bar.Controls.Add(dtFrom);
             bar.Controls.Add(UI.Lbl("إلى:")); bar.Controls.Add(dtTo);
             var btnDet = new Button { Text = "تفاصيل الوردية", AutoSize = true, Margin = new Padding(6, 8, 4, 0) };

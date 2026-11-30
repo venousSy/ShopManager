@@ -106,7 +106,7 @@ namespace ShopManager
             if (last != null && !(last is DBNull)) m = SaleModel(Convert.ToInt32(last));
             else
             {
-                m = new Model { Title = "فاتورة مبيع", Number = "0", Party = "نقدي", Date = DateTime.Now.ToString("yyyy-MM-dd HH:mm") };
+                m = new Model { Title = "فاتورة مبيع", Number = "0", Party = "نقدي", Date = Clock.Now.ToString("yyyy-MM-dd HH:mm") };
                 m.RightLines.Add("رقم الفاتورة: 0");
                 m.RightLines.Add("الزبون: نقدي");
                 m.LeftLines.Add("التاريخ: " + m.Date);
@@ -423,7 +423,7 @@ namespace ShopManager
             if (saleId > 0) m = SaleModel(saleId);
             if (m == null)
             {
-                m = new Model { Title = "فاتورة مبيع", Number = "0", Party = "نقدي", Date = DateTime.Now.ToString("yyyy-MM-dd HH:mm") };
+                m = new Model { Title = "فاتورة مبيع", Number = "0", Party = "نقدي", Date = Clock.Now.ToString("yyyy-MM-dd HH:mm") };
                 m.Rows.Add(new[] { "صنف تجريبي باسم طويل نوعاً ما", "2", "1,500", "3,000" });
                 m.Rows.Add(new[] { "صنف ثانٍ", "1", "750", "750" });
                 m.Totals.Add(new Total { Label = "الصافي", Value = "3,750 ل.س", Bold = true, Big = true });

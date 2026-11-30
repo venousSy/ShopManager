@@ -62,8 +62,8 @@ namespace ShopManager
             LocalDb = localDb; StateFile = stateFile; Folder = folder; Machine = machine;
         }
 
-        static string Now() { return DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture); }
-        static string Stamp() { return DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture); }
+        static string Now() { return Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture); }
+        static string Stamp() { return Clock.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture); }
 
         // ---------------- الملفات ----------------
         public LocalState LoadState()

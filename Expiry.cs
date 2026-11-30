@@ -60,8 +60,8 @@ namespace ShopManager
             // يقبل أيضاً ما كُتب للتو بالجدول ولم يُحفظ بعد (مثل 3/2027)
             if (!TryParse(Convert.ToString(expiry), true, out string iso) || iso == null) return State.None;
             DateTime dt = DateTime.ParseExact(iso, "yyyy-MM-dd", Inv);
-            if (dt < DateTime.Today) return State.Expired;
-            if (dt <= DateTime.Today.AddDays(WarnDays())) return State.Soon;
+            if (dt < Clock.Today) return State.Expired;
+            if (dt <= Clock.Today.AddDays(WarnDays())) return State.Soon;
             return State.Ok;
         }
 
@@ -70,7 +70,7 @@ namespace ShopManager
         static DateTime cachedAt;
         static int WarnDays()
         {
-            if ((DateTime.Now - cachedAt).TotalSeconds > 60) { cachedDays = Db.ExpiryWarnDays; cachedAt = DateTime.Now; }
+            if ((Clock.Now - cachedAt).TotalSeconds > 60) { cachedDays = Db.ExpiryWarnDays; cachedAt = Clock.Now; }
             return cachedDays;
         }
 
@@ -81,7 +81,7 @@ namespace ShopManager
         public static long CountAlerts()
         {
             return Convert.ToInt64(Db.Scalar(
-                "SELECT COUNT(*) FROM Products WHERE IFNULL(ExpiryDate,'')<>'' AND Stock>0 AND ExpiryDate<=date('now','localtime',@p0)",
+                "SELECT COUNT(*) FROM Products WHERE IFNULL(ExpiryDate,'')<>'' AND Stock>0 AND ExpiryDate<=date('now','+3 hours',@p0)",
                 "+" + Db.ExpiryWarnDays + " day"));
         }
     }
@@ -125,11 +125,11 @@ namespace ShopManager
         void Reload()
         {
             string where = "IFNULL(ExpiryDate,'')<>''";
-            if (chkAlerts.Checked) where += " AND ExpiryDate<=date('now','localtime',@p0)";
+            if (chkAlerts.Checked) where += " AND ExpiryDate<=date('now','+3 hours',@p0)";
             if (chkStock.Checked) where += " AND Stock>0";
             grid.DataSource = Db.Query(
                 "SELECT Name AS \"الصنف\", IFNULL(Category,'') AS \"القسم\", Stock AS \"المخزون\", IFNULL(ProdDate,'') AS \"تاريخ الإنتاج\", " +
-                "ExpiryDate AS \"تاريخ الانتهاء\", CAST(julianday(ExpiryDate)-julianday(date('now','localtime')) AS INTEGER) AS \"الأيام المتبقية\" " +
+                "ExpiryDate AS \"تاريخ الانتهاء\", CAST(julianday(ExpiryDate)-julianday(date('now','+3 hours')) AS INTEGER) AS \"الأيام المتبقية\" " +
                 "FROM Products WHERE " + where + " ORDER BY ExpiryDate, Name", "+" + Db.ExpiryWarnDays + " day");
             UI.Col(grid, 0).FillWeight = 160;
             if (grid.Columns["المخزون"] != null) grid.Columns["المخزون"].DefaultCellStyle.Format = "0.##";

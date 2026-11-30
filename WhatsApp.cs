@@ -44,7 +44,7 @@ namespace ShopManager
             {
                 string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "whatsapp");
                 Directory.CreateDirectory(dir);
-                file = Path.Combine(dir, SafeName(fileName) + " " + DateTime.Now.ToString("yyyy-MM-dd HHmmss", CultureInfo.InvariantCulture) + ".png");
+                file = Path.Combine(dir, SafeName(fileName) + " " + Clock.Now.ToString("yyyy-MM-dd HHmmss", CultureInfo.InvariantCulture) + ".png");
                 img.Save(file, ImageFormat.Png);
             }
             catch { file = ""; }      // الحفظ للأرشيف فقط؛ الإرسال يكمل من الحافظة
@@ -196,7 +196,7 @@ namespace ShopManager
                 if (draw)
                 {
                     g.DrawString("الزبون: " + customer, fInfoB, Brushes.Black, new RectangleF(M + inner * 0.4f, y, inner * 0.6f, hi), rtl);
-                    g.DrawString(DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), fInfo, Brushes.Black, new RectangleF(M, y, inner * 0.4f, hi), ltrLeft);
+                    g.DrawString(Clock.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), fInfo, Brushes.Black, new RectangleF(M, y, inner * 0.4f, hi), ltrLeft);
                 }
                 y += hi + 8;
 

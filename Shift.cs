@@ -42,7 +42,7 @@ namespace ShopManager
         {
             var h = cfg.Handover();
             var s = h.LoadState();
-            s.ShiftStart = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            s.ShiftStart = Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             s.Marks = new Dictionary<string, long>();
             foreach (string t in Tables) s.Marks[t] = Convert.ToInt64(Db.Scalar("SELECT IFNULL(MAX(Id),0) FROM " + t));
             h.SaveState(s);
@@ -85,7 +85,7 @@ namespace ShopManager
         /// <summary>يسجّل الوردية في جدول Shifts (ينتقل مع ملف البيانات، فيراه صاحب المحل من أي جهاز).</summary>
         public static void Record(SyncConfig cfg, Report r, double? counted)
         {
-            string now = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            string now = Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             // نطاق أرقام كل جدول في هذه الوردية: (آخر رقم قبلها، آخر رقم الآن]
             var s = State(cfg);
             var parts = new List<string>();

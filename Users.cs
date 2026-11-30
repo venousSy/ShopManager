@@ -233,9 +233,9 @@ namespace ShopManager
 
         void TryLogin()
         {
-            if (DateTime.Now < lockedUntil)
+            if (Clock.Now < lockedUntil)
             {
-                lblMsg.Text = "محاولات خاطئة كثيرة. انتظر " + Math.Ceiling((lockedUntil - DateTime.Now).TotalSeconds) + " ثانية.";
+                lblMsg.Text = "محاولات خاطئة كثيرة. انتظر " + Math.Ceiling((lockedUntil - Clock.Now).TotalSeconds) + " ثانية.";
                 txtPin.Clear();
                 return;
             }
@@ -247,7 +247,7 @@ namespace ShopManager
                 if (++failures >= 5)
                 {
                     failures = 0;
-                    lockedUntil = DateTime.Now.AddSeconds(30);
+                    lockedUntil = Clock.Now.AddSeconds(30);
                     lblMsg.Text = "5 محاولات خاطئة: الدخول مقفل 30 ثانية.";
                 }
                 else lblMsg.Text = "الرمز غير صحيح.";

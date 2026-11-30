@@ -219,7 +219,7 @@ namespace ShopManager
         {
             using (var dlg = new SaveFileDialog())
             {
-                dlg.FileName = "shop_backup_" + DateTime.Now.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture) + ".db";
+                dlg.FileName = "shop_backup_" + Clock.Now.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture) + ".db";
                 dlg.Filter = "Database|*.db";
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
                 File.Copy(Db.DbPath, dlg.FileName, true);

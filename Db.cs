@@ -318,7 +318,7 @@ namespace ShopManager
         public static DataTable FreezeStaleDebts()
         {
             DataTable t = Query(Sql.StaleDebts(), "-" + FreezeDays + " day");
-            string today = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            string today = Clock.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             foreach (DataRow r in t.Rows)
                 Exec("UPDATE Customers SET Frozen=1, FrozenDate=@p1 WHERE Id=@p0", Convert.ToInt32(r["Id"]), today);
             return t;

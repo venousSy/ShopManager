@@ -60,7 +60,7 @@ namespace ShopManager
                 double now = rem - tk;
                 if (now <= 0.0001) return;
                 DateTime dt;
-                int days = DateTime.TryParse(day, out dt) ? (int)(DateTime.Today - dt).TotalDays : 0;
+                int days = DateTime.TryParse(day, out dt) ? (int)(Clock.Today - dt).TotalDays : 0;
                 t.Rows.Add(id, shown, desc, net, paid, rem, now, days);
                 total += now;
             };

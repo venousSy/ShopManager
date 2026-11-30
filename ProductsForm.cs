@@ -447,7 +447,7 @@ namespace ShopManager
             try
             {
                 System.IO.File.AppendAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "errors.log"),
-                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv) + " (حفظ الأصناف)\r\n" + ex + "\r\n\r\n");
+                    Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv) + " (حفظ الأصناف)\r\n" + ex + "\r\n\r\n");
             }
             catch { }
         }
@@ -545,7 +545,7 @@ namespace ShopManager
             if (ok)
             {
                 string what = names.Count == 1 ? names[0] : names.Count + " أصناف";
-                lblSaved.Text = "✓ حُفظ تلقائياً " + DateTime.Now.ToString("HH:mm", Inv) + ": " + what;
+                lblSaved.Text = "✓ حُفظ تلقائياً " + Clock.Now.ToString("HH:mm", Inv) + ": " + what;
                 // كان المستخدم قد فتح الخانة التالية للكتابة قبل الحفظ: نعيد فتحها
                 if (reopen && grid.CurrentCell != null && !grid.CurrentCell.ReadOnly) grid.BeginEdit(true);
             }
@@ -589,7 +589,7 @@ namespace ShopManager
             ExcelExport.Save(this, "المخزون", new ExcelSheet
             {
                 Name = "المخزون",
-                Title = "جرد المخزون بتاريخ " + DateTime.Now.ToString("yyyy-MM-dd HH:mm", Inv) + "   |   سعر الصرف " + rate,
+                Title = "جرد المخزون بتاريخ " + Clock.Now.ToString("yyyy-MM-dd HH:mm", Inv) + "   |   سعر الصرف " + rate,
                 Table = t,
                 Hide = profits ? new string[0] : new[] { "سعر الشراء", "عملة الشراء", "التكلفة (ل.س)", "قيمة المخزون (ل.س)" },
                 Totals = profits ? new[] { "قيمة المخزون (ل.س)", "قيمة المخزون بسعر البيع (ل.س)" } : new[] { "قيمة المخزون بسعر البيع (ل.س)" },
@@ -1049,7 +1049,7 @@ namespace ShopManager
             var ch = Db.TableChange.Begin("Settings");
             Db.Set("opening_stock_value", value.ToString(Inv));
             Db.Set("opening_stock_items", items.ToString(Inv));
-            Db.Set("opening_stock_date", DateTime.Today.ToString("yyyy-MM-dd", Inv));
+            Db.Set("opening_stock_date", Clock.Today.ToString("yyyy-MM-dd", Inv));
             undo.Push("اعتماد المخزون الافتتاحي", ch.End());
             UI.Info(this, "تم اعتماد المخزون الافتتاحي: " + value.ToString("N0") + " ل.س. يمكنك رؤيته في صفحة التقارير.");
         }

@@ -1068,7 +1068,7 @@ namespace ShopManager
             // يُطفأ من الإعدادات أثناء البيع قبل الجرد، ويُعاد تشغيله بعده
             if (overStock && Db.Get("stock_warning", "1") == "1" && !UI.Confirm(this, "بعض الكميات أكبر من المخزون المسجّل. هل تريد المتابعة؟")) return false;
 
-            string now = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv);
+            string now = Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv);
             using (var c = Db.Open())
             using (var tx = c.BeginTransaction())
             {

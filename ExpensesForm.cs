@@ -56,7 +56,7 @@ namespace ShopManager
             cb = new SQLiteCommandBuilder(ad);
             grid.DefaultValuesNeeded += (a, b) =>
             {
-                b.Row.Cells["Date"].Value = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                b.Row.Cells["Date"].Value = Clock.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 b.Row.Cells["Amount"].Value = 0;
             };
 
@@ -137,7 +137,7 @@ namespace ShopManager
                         if (r.RowState == DataRowState.Deleted || r.RowState == DataRowState.Unchanged || r.RowState == DataRowState.Detached) continue;
                         if (r["Amount"] == DBNull.Value || string.IsNullOrWhiteSpace(Convert.ToString(r["Amount"]))) r["Amount"] = 0;
                         if (r["Date"] == DBNull.Value || string.IsNullOrWhiteSpace(Convert.ToString(r["Date"])))
-                            r["Date"] = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                            r["Date"] = Clock.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                     }
                     ad.Update(tbl);
                 }

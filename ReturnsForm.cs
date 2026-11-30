@@ -237,7 +237,7 @@ namespace ShopManager
             double cash = total - debt;
             if (!UI.Confirm(this, "حفظ مرتجع بقيمة " + total.ToString(fmt) + "؟\nيُخصم من الدين: " + debt.ToString(fmt) + "\nيُردّ/يُستردّ نقداً: " + cash.ToString(fmt))) return;
 
-            string now = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv);
+            string now = Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv);
             long rid;
             using (var c = Db.Open())
             using (var tx = c.BeginTransaction())

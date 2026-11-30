@@ -52,8 +52,8 @@ namespace ShopManager
             dtTo.Format = DateTimePickerFormat.Short;
             dtFrom.Margin = new Padding(4, 10, 4, 0);
             dtTo.Margin = new Padding(4, 10, 4, 0);
-            dtFrom.Value = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
-            dtTo.Value = DateTime.Today;
+            dtFrom.Value = new DateTime(Clock.Today.Year, Clock.Today.Month, 1);
+            dtTo.Value = Clock.Today;
             txtSearch.Width = 220;
             txtSearch.Margin = new Padding(4, 10, 4, 0);
             txtSearch.PlaceholderText = sales ? "رقم الفاتورة أو اسم الزبون" : "رقم أو اسم المورد أو رقم فاتورته";

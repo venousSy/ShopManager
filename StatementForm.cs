@@ -376,8 +376,8 @@ namespace ShopManager
         /// <summary>يفتح سطر الطي أو يطويه. الضغطتان المتتاليتان (نقرتان) تُحسبان مرة واحدة.</summary>
         void Toggle(string key)
         {
-            if ((DateTime.Now - lastToggle).TotalMilliseconds < SystemInformation.DoubleClickTime) return;
-            lastToggle = DateTime.Now;
+            if ((Clock.Now - lastToggle).TotalMilliseconds < SystemInformation.DoubleClickTime) return;
+            lastToggle = Clock.Now;
             if (key == AutoKey) autoExpanded = !autoExpanded;
             else
             {

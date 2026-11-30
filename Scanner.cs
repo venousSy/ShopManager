@@ -173,7 +173,7 @@ namespace ShopManager
             try { RouteCore(code); }
             catch (Exception ex)
             {
-                try { System.IO.File.AppendAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "errors.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " scan " + code + "\r\n" + ex + "\r\n\r\n"); } catch { }
+                try { System.IO.File.AppendAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "errors.log"), Clock.Now.ToString("yyyy-MM-dd HH:mm:ss") + " scan " + code + "\r\n" + ex + "\r\n\r\n"); } catch { }
             }
         }
 

@@ -27,8 +27,8 @@ namespace ShopManager
             dtTo.Format = DateTimePickerFormat.Short;
             dtFrom.Margin = new Padding(4, 10, 4, 0);
             dtTo.Margin = new Padding(4, 10, 4, 0);
-            dtFrom.Value = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
-            dtTo.Value = DateTime.Today;
+            dtFrom.Value = new DateTime(Clock.Today.Year, Clock.Today.Month, 1);
+            dtTo.Value = Clock.Today;
             var btn = new Button { Text = "عرض التقرير", AutoSize = true, Margin = new Padding(12, 8, 4, 0) };
             btn.Click += (a, b) => ReloadAll();
             bar.Controls.Add(UI.Lbl("من:")); bar.Controls.Add(dtFrom);
@@ -165,8 +165,8 @@ namespace ShopManager
             dtTo.Format = DateTimePickerFormat.Short;
             dtFrom.Margin = new Padding(4, 10, 4, 0);
             dtTo.Margin = new Padding(4, 10, 4, 0);
-            dtFrom.Value = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
-            dtTo.Value = DateTime.Today;
+            dtFrom.Value = new DateTime(Clock.Today.Year, Clock.Today.Month, 1);
+            dtTo.Value = Clock.Today;
             var btn = new Button { Text = "عرض", AutoSize = true, Margin = new Padding(12, 8, 4, 0) };
             btn.Click += (a, b) => Reload();
             bar.Controls.Add(UI.Lbl("من:")); bar.Controls.Add(dtFrom);

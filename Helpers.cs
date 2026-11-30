@@ -298,7 +298,7 @@ namespace ShopManager
         public static string StaleDebts()
         {
             return "SELECT Id, Name, Bal, LastDate FROM (" + CustomerBaseSql() + ") " +
-                   "WHERE Frozen=0 AND Bal>0 AND LastDate<>'' AND LastDate<=date('now','localtime',@p0)";
+                   "WHERE Frozen=0 AND Bal>0 AND LastDate<>'' AND LastDate<=date('now','+3 hours',@p0)";
         }
 
         /// <summary>رصيد مورد بعملة محددة (مرتجعات المشتريات محسوبة).</summary>
@@ -585,7 +585,7 @@ namespace ShopManager
             using (var tx = c.BeginTransaction())
             {
                 Db.ExecTx(c, tx, "INSERT INTO Payments(Date,PartyType,PartyId,Amount,Note,Currency,Rate) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6)",
-                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture),
+                    Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture),
                     customer ? "C" : "S", id, amount, "", cur, rate);
                 long pid = Db.LastId(c, tx);
                 tx.Commit();

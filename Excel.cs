@@ -28,7 +28,7 @@ namespace ShopManager
             string path;
             using (var dlg = new SaveFileDialog())
             {
-                dlg.FileName = baseName + "_" + DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".xlsx";
+                dlg.FileName = baseName + "_" + Clock.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".xlsx";
                 dlg.Filter = "Excel|*.xlsx";
                 dlg.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
                 if (dlg.ShowDialog(owner) != DialogResult.OK) return;

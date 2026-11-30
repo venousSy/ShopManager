@@ -38,7 +38,7 @@ namespace ShopManager
             try
             {
                 File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "errors.log"),
-                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "\r\n" + full + "\r\n\r\n");
+                    Clock.Now.ToString("yyyy-MM-dd HH:mm:ss") + "\r\n" + full + "\r\n\r\n");
             }
             catch { }
             string shown = full.Length > 1800 ? full.Substring(0, 1800) + "..." : full;

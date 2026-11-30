@@ -143,7 +143,7 @@ namespace ShopManager
         /// <summary>ملف إكسل واحد بثلاث أوراق: الجارية، المجمّدة، الموردون. يُقرأ من القاعدة مباشرة لا من الشاشة.</summary>
         void ExportExcel()
         {
-            string when = "بتاريخ " + DateTime.Now.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+            string when = "بتاريخ " + Clock.Now.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
             Func<DataRow, bool> over = r => r.Table.Columns.Contains("تنبيه") && Convert.ToString(r["تنبيه"]) != "";
             ExcelExport.Save(this, "الديون",
                 new ExcelSheet { Name = "ديون جارية", Title = "ديون الزبائن الجارية " + when, Table = Db.Query(Sql.CustomerBalances(0, "Bal DESC")),
@@ -159,7 +159,7 @@ namespace ShopManager
             int id; string name;
             if (!Row(gridF, out id, out name)) return;
             Db.Unfreeze(id);
-            undo.Push("إلغاء تجميد " + name, () => Db.Exec("UPDATE Customers SET Frozen=1, FrozenDate=@p1 WHERE Id=@p0", id, DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)));
+            undo.Push("إلغاء تجميد " + name, () => Db.Exec("UPDATE Customers SET Frozen=1, FrozenDate=@p1 WHERE Id=@p0", id, Clock.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)));
             RefreshAll();
         }
     }
