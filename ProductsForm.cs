@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SQLite;
@@ -41,14 +41,17 @@ namespace ShopManager
             // عمود القسم: قائمة يمكن الكتابة فيها، والقسم الجديد يُضاف للقائمة قبل قبول القيمة
             grid.EditingControlShowing += (a, e) =>
             {
-                if (grid.CurrentCell?.OwningColumn.Name != "Category" || !(e.Control is ComboBox cb)) return;
+                if (!(e.Control is ComboBox cb)) return;
+                // مربع القائمة نفسه يُعاد استخدامه بين العمودين: العملة اختيار فقط بلا كتابة
+                if (grid.CurrentCell?.OwningColumn.Name == "CostCurrency") { cb.DropDownStyle = ComboBoxStyle.DropDownList; return; }
+                if (grid.CurrentCell?.OwningColumn.Name != "Category") return;
                 cb.DropDownStyle = ComboBoxStyle.DropDown;
                 cb.AutoCompleteMode = AutoCompleteMode.None;
                 // الكتابة في القائمة لا تُعدّ تعديلاً في الجدول إلا بإخبار الجدول بذلك (وإلا يضيع القسم الجديد المكتوب)
                 if (!Equals(cb.Tag, "cat"))
                 {
                     cb.Tag = "cat";
-                    cb.TextChanged += (s2, e2) => { if (grid.IsCurrentCellInEditMode && grid.EditingControl == cb) grid.NotifyCurrentCellDirty(true); };
+                    cb.TextChanged += (s2, e2) => { if (grid.IsCurrentCellInEditMode && grid.EditingControl == cb && grid.CurrentCell?.OwningColumn.Name == "Category") grid.NotifyCurrentCellDirty(true); };
                 }
             };
             grid.CellValidating += (a, e) =>
@@ -71,7 +74,19 @@ namespace ShopManager
                     EnsureCategoryItem(Convert.ToString(grid.Rows[e.RowIndex].Cells[e.ColumnIndex].Value));
                     e.ThrowException = false;
                 }
+                // عملة قديمة مكتوبة بشكل غير معروف: تُعرض فارغة بدل رسالة خطأ، وتُصحَّح عند الحفظ
+                else if (e.ColumnIndex >= 0 && grid.Columns[e.ColumnIndex].Name == "CostCurrency") e.ThrowException = false;
             };
+            // اختيار العملة من القائمة يُعتمد فوراً (يُعاد حساب سعر البيع ويُحفظ) دون انتظار مغادرة الخلية
+            grid.CurrentCellDirtyStateChanged += (a, e) =>
+            {
+                if (!grid.IsCurrentCellDirty || grid.CurrentCell?.OwningColumn.Name != "CostCurrency") return;
+                grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
+                BeginInvoke(new Action(() => { if (!IsDisposed && grid.IsCurrentCellInEditMode) grid.EndEdit(); }));
+            };
+            // الحفظ التلقائي: الصنف الموجود يُحفظ فور الانتهاء من أي خانة، والصنف الجديد عند مغادرة سطره
+            grid.CellEndEdit += (a, e) => QueueAutoSave();
+            grid.RowValidated += (a, e) => QueueAutoSave();
             // التعديل من نقرة واحدة: النقر على خلية يفتحها للكتابة فوراً (النص محدد، فالكتابة تستبدله).
             // مع Ctrl أو Shift، أو عند تحديد عدة خلايا، يبقى النقر تحديداً عادياً (لزر التفريعات مثلاً).
             grid.CellClick += (a, e) =>
@@ -113,7 +128,7 @@ namespace ShopManager
             var btnVar = MakeBtn("تفريعات / ربط بصنف رئيسي", (a, b) => OpenVariants());
             btnVar.BackColor = Color.FromArgb(236, 230, 250);
             bar.Controls.Add(btnVar);
-            bar.Controls.Add(MakeBtn("حفظ التعديلات", (a, b) => SaveChanges(false)));
+            bar.Controls.Add(MakeBtn("حفظ الآن", (a, b) => SaveChanges(false)));
             bar.Controls.Add(MakeBtn("حذف الصنف الحالي", (a, b) => DeleteCurrent()));
             bar.Controls.Add(MakeBtn("استيراد من CSV", (a, b) => ImportCsv()));
             bar.Controls.Add(MakeBtn("ربط الباركود بالمسح", (a, b) => UI.ShowPage(new BarcodeLinkForm(), () => { if (!IsDisposed && tbl.GetChanges() == null) Reload(); })));
@@ -127,7 +142,7 @@ namespace ShopManager
             lblInfo.Dock = DockStyle.Bottom;
             lblInfo.Height = 64;
             lblInfo.Padding = new Padding(8, 8, 8, 0);
-            lblInfo.Text = "اكتب في الجدول مباشرة ثم اضغط (حفظ التعديلات). عملة الشراء: USD أو SYP. " +
+            lblInfo.Text = "اكتب في الجدول مباشرة: كل تعديل يُحفظ تلقائياً (الصنف الجديد يُحفظ عند الانتقال لسطر آخر)، وCtrl+Z يتراجع عن آخر حفظ. عملة الشراء: اخترها من القائمة (ل.س أو $). " +
                            "نسبة الربح: 0.15 تعني 15% فيُحسب سعر البيع تلقائياً ويتغيّر مع سعر الصرف للأصناف المشتراة بالدولار. " +
                            "اتركها -1 لسعر بيع ثابت. وتعديلك يدوياً لسعر البيع يجعله ثابتاً. القسم اختياري. الباركود يُحفظ فور كتابته أو مسحه. " +
                            "تاريخ الإنتاج والانتهاء اختياريان (مثل 15/3/2027 أو 3/2027): المنتهي بالأحمر والقريب بالبرتقالي. " +
@@ -228,6 +243,8 @@ namespace ShopManager
                 grid.EndEdit();
                 try { BindingContext[tbl].EndCurrentEdit(); } catch { }
                 if (!HasUnsavedEdits()) return;
+                // محاولة حفظ أخيرة؛ السؤال يبقى فقط إن فشل الحفظ (اسم مكرر، تاريخ غير مفهوم...)
+                if (!HasBlankNewRow() && SaveChanges(true)) return;
                 var ans = MessageBox.Show(this, "في جدول الأصناف تعديلات لم تُحفظ.\nحفظها قبل الإغلاق؟", "الأصناف والمخزون",
                     MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1,
                     MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
@@ -474,6 +491,67 @@ namespace ShopManager
             return false;
         }
 
+        /// <summary>صنف جديد أُضيف للجدول ولم يُكتب اسمه بعد: لا يُحفظ حتى يُكتب الاسم.</summary>
+        bool HasBlankNewRow()
+        {
+            foreach (DataRow r in tbl.Rows)
+                if (r.RowState == DataRowState.Added && Blank(r["Name"])) return true;
+            return false;
+        }
+
+        bool autoQueued, saving, autoMode;
+        string lastSaveWarn;
+
+        /// <summary>يؤجَّل الحفظ لما بعد انتهاء الجدول من نقل المؤشر (مرة واحدة مهما تعددت الأحداث).</summary>
+        void QueueAutoSave()
+        {
+            if (suspend || saving || autoQueued || IsDisposed || !IsHandleCreated) return;
+            autoQueued = true;
+            BeginInvoke(new Action(AutoSave));
+        }
+
+        void AutoSave()
+        {
+            autoQueued = false;
+            if (IsDisposed || suspend || saving) return;
+            // المؤشر على سطر صنف جديد ما زال يُكتب: لا نعتمده الآن (يُحفظ عند مغادرته)
+            var cur = grid.CurrentRow;
+            if (cur != null && (cur.IsNewRow || (cur.DataBoundItem as DataRowView)?.IsNew == true)) return;
+            // خانة تُكتب الآن وفيها تعديل: تُحفظ عند الانتهاء منها
+            if (grid.IsCurrentCellInEditMode && grid.IsCurrentCellDirty) return;
+            bool reopen = grid.IsCurrentCellInEditMode;
+            try { BindingContext[tbl].EndCurrentEdit(); } catch { }
+            if (!HasUnsavedEdits()) return;
+            if (HasBlankNewRow()) { lblSaved.Text = "⚠ صنف جديد بلا اسم: اكتب اسمه ليُحفظ"; return; }
+
+            var names = new List<string>();
+            foreach (DataRow r in tbl.Rows)
+            {
+                if (r.RowState == DataRowState.Added || r.RowState == DataRowState.Modified) names.Add(Convert.ToString(r["Name"]));
+                else if (r.RowState == DataRowState.Deleted) names.Add(Convert.ToString(r["Name", DataRowVersion.Original]));
+            }
+            autoMode = true;
+            bool ok;
+            try { ok = SaveChanges(true); }
+            finally { autoMode = false; }
+            if (ok)
+            {
+                string what = names.Count == 1 ? names[0] : names.Count + " أصناف";
+                lblSaved.Text = "✓ حُفظ تلقائياً " + DateTime.Now.ToString("HH:mm", Inv) + ": " + what;
+                // كان المستخدم قد فتح الخانة التالية للكتابة قبل الحفظ: نعيد فتحها
+                if (reopen && grid.CurrentCell != null && !grid.CurrentCell.ReadOnly) grid.BeginEdit(true);
+            }
+            else lblSaved.Text = "⚠ لم يُحفظ آخر تعديل: صحّح الخطأ";
+        }
+
+        /// <summary>رسالة خطأ الحفظ. في الحفظ التلقائي لا تتكرر نفس الرسالة مع كل خانة (تبقى في الشريط).</summary>
+        void SaveWarn(string msg)
+        {
+            if (autoMode && msg == lastSaveWarn) return;
+            lastSaveWarn = msg;
+            UI.Warn(this, msg);
+        }
+
         static Button MakeBtn(string text, EventHandler h)
         {
             var b = new Button { Text = text, AutoSize = true, Margin = new Padding(6, 8, 4, 0) };
@@ -555,6 +633,7 @@ namespace ShopManager
                 { "CostSyp", "سعر الشراء (ل.س)" }
             };
             foreach (var kv in heads) if (grid.Columns[kv.Key] != null) grid.Columns[kv.Key].HeaderText = kv.Value;
+            SetupCurrencyColumn();
             var cs = grid.Columns["CostSyp"];
             cs.ReadOnly = true;
             cs.DisplayIndex = grid.Columns["CostCurrency"].DisplayIndex + 1;
@@ -610,6 +689,34 @@ namespace ShopManager
             foreach (DataRow r in Db.Query("SELECT DISTINCT Category FROM Products WHERE IFNULL(Category,'')<>''").Rows) cats.Add(Convert.ToString(r[0]));
             col.Items.Clear();
             foreach (var c in cats) col.Items.Add(c);
+        }
+
+        /// <summary>
+        /// عملة الشراء: قائمة منسدلة بخيارين فقط (ل.س أو $) بدل الكتابة باليد.
+        /// القيمة المخزّنة تبقى SYP أو USD كما في باقي البرنامج والتقارير.
+        /// </summary>
+        void SetupCurrencyColumn()
+        {
+            if (grid.Columns["CostCurrency"] is DataGridViewComboBoxColumn) return;
+            var old = grid.Columns["CostCurrency"];
+            int idx = old.Index, disp = old.DisplayIndex;
+            grid.Columns.Remove(old);
+            var items = new DataTable();
+            items.Columns.Add("Value", typeof(string));
+            items.Columns.Add("Text", typeof(string));
+            items.Rows.Add("SYP", "ل.س");
+            items.Rows.Add("USD", "$");
+            var col = new DataGridViewComboBoxColumn
+            {
+                Name = "CostCurrency", DataPropertyName = "CostCurrency", HeaderText = "عملة الشراء", FillWeight = 55,
+                DataSource = items, ValueMember = "Value", DisplayMember = "Text",
+                DisplayStyle = DataGridViewComboBoxDisplayStyle.Nothing, DisplayStyleForCurrentCellOnly = true,
+                FlatStyle = FlatStyle.Flat, SortMode = DataGridViewColumnSortMode.Automatic,
+                ToolTipText = "اختر من القائمة: ل.س أو $ (دولار)"
+            };
+            col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            grid.Columns.Insert(idx, col);
+            col.DisplayIndex = disp;
         }
 
         /// <summary>قيمة قسم ليست في القائمة (قسم جديد كُتب، أو أُضيف من نافذة أخرى): تُضاف للقائمة بدل رسالة خطأ.</summary>
@@ -714,6 +821,14 @@ namespace ShopManager
 
         bool SaveChanges(bool silent)
         {
+            if (saving) return false;
+            saving = true;
+            try { bool ok = SaveChangesCore(silent); if (ok) lastSaveWarn = null; return ok; }
+            finally { saving = false; }
+        }
+
+        bool SaveChangesCore(bool silent)
+        {
             try
             {
                 grid.EndEdit();
@@ -728,7 +843,7 @@ namespace ShopManager
                 }
                 if (badDate.Count > 0)
                 {
-                    UI.Warn(this, "تاريخ غير مفهوم لهذه الأصناف. اكتبه مثل 15/3/2027 أو 3/2027 أو اتركه فارغاً:\n" + string.Join("\n", badDate.GetRange(0, Math.Min(badDate.Count, 10))));
+                    SaveWarn("تاريخ غير مفهوم لهذه الأصناف. اكتبه مثل 15/3/2027 أو 3/2027 أو اتركه فارغاً:\n" + string.Join("\n", badDate.GetRange(0, Math.Min(badDate.Count, 10))));
                     return false;
                 }
                 var ch = Db.TableChange.Begin("Products");
@@ -763,10 +878,10 @@ namespace ShopManager
                     string m = ex.Message;
                     string what = m.Contains("Products.Name") ? "اسم صنف مكرر (يوجد صنف آخر بنفس الاسم)" :
                                   m.Contains("Barcode") ? "باركود مكرر (مسجّل على صنف آخر)" : "قيمة مكررة أو ناقصة";
-                    UI.Warn(this, "تعذّر الحفظ: " + what + ".\nالتعديلات ما زالت في الجدول؛ صحّح ثم احفظ.\n\n" + m);
+                    SaveWarn("تعذّر الحفظ: " + what + ".\nالتعديلات ما زالت في الجدول؛ صحّح ثم احفظ.\n\n" + m);
                 }
                 else
-                    UI.Warn(this, "تعذّر الحفظ بسبب خطأ في الاتصال بقاعدة البيانات (سُجّل في errors.log).\n" +
+                    SaveWarn("تعذّر الحفظ بسبب خطأ في الاتصال بقاعدة البيانات (سُجّل في errors.log).\n" +
                                   "التعديلات ما زالت في الجدول؛ جرّب الحفظ مرة أخرى.\n\n" + ex.Message);
                 return false;
             }

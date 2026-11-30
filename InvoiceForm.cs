@@ -14,7 +14,12 @@ namespace ShopManager
     /// <summary>فاتورة بيع (isSale=true) أو فاتورة مشتريات (isSale=false).</summary>
     public class InvoiceForm : Form
     {
-        class Line { public int Id; public string Name, Kind; public double Qty, Price, Prev, Cost; }
+        class Line { public int Id; public string Name, Kind; public double Qty, Price, Prev, Cost; public bool Gift; }
+
+        // هدية للزبون: العمود المخفي Gift يحمل سعر البيع الأصلي (لإرجاعه عند إلغاء الهدية)، وفارغ للسطر العادي.
+        // السطر الهدية سعره 0 ويُعرض ويُطبع "هدية"، واسمه يُميَّز بـ " (هدية)" ليبقى منفصلاً في المرتجعات.
+        const string GiftSuffix = " (هدية)";
+        static bool IsGift(DataGridViewRow r) { return !string.IsNullOrEmpty(Convert.ToString(r.Cells["Gift"].Value)); }
 
         // نوع السطر في العمود المخفي Kind: "" صنف عادي، "open" صنف يُسعَّر عند البيع (رصيد، بزورات)،
         // "free" بند غير مسجّل في الأصناف (Id = 0، كلفته في العمود المخفي Cost).
@@ -52,6 +57,7 @@ namespace ShopManager
         readonly Label lblDue = new Label();
         int lastChanged;
         readonly UndoStack undo = new UndoStack();
+        Font giftFont;
 
         public InvoiceForm(bool isSale, int editInvoiceId = 0)
         {
@@ -120,6 +126,17 @@ namespace ShopManager
             grid.Columns["CostSyp"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             grid.Columns["CostSyp"].DefaultCellStyle.ForeColor = Color.FromArgb(0, 90, 60);
             grid.Columns["CostSyp"].ToolTipText = "للبائع فقط، لا يُطبع للزبون";
+            grid.Columns.Add("Gift", "Gift"); grid.Columns["Gift"].Visible = false;
+            grid.CellFormatting += (a, e) =>
+            {
+                if (!sale || e.RowIndex < 0 || !IsGift(grid.Rows[e.RowIndex])) return;
+                string cn = grid.Columns[e.ColumnIndex].Name;
+                if (cn != "Price" && cn != "Total") return;
+                e.Value = "هدية";
+                e.FormattingApplied = true;
+                e.CellStyle.ForeColor = Color.FromArgb(0, 120, 60);
+                e.CellStyle.Font = giftFont ??= new Font(grid.Font, FontStyle.Bold);
+            };
             foreach (var n in new[] { "Qty", "Price", "Total", "Stock", "Prev" })
                 grid.Columns[n].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             grid.CellValueChanged += (a, b) => Recalc();
@@ -130,6 +147,8 @@ namespace ShopManager
                 // بلا صلاحية الخصم: سعر الصنف العادي ثابت، أما الرصيد والبزورات والبند غير المسجّل فسعرها يُكتب عند البيع
                 if (sale && !Session.Can(Perm.Discount) && grid.Columns[b.ColumnIndex].Name == "Price" && KindOf(grid.Rows[b.RowIndex]) == "")
                 { b.Cancel = true; Status("تغيير سعر البيع يحتاج صلاحية الخصم.", true); return; }
+                if (sale && grid.Columns[b.ColumnIndex].Name == "Price" && IsGift(grid.Rows[b.RowIndex]))
+                { b.Cancel = true; Status("هذا السطر هدية. لإرجاع سعره اضغط زر الهدية (F6) مرة ثانية.", true); return; }
                 PushDraft("تعديل سطر");
             };
             grid.UserDeletingRow += (a, b) => PushDraft("حذف سطر");
@@ -153,6 +172,10 @@ namespace ShopManager
                 var btnFree = new Button { Text = "بند غير مسجّل (F4)", AutoSize = true, Margin = new Padding(4, 6, 4, 0) };
                 btnFree.Click += (a, b) => AddFreeLine(txtBarcode.Text.Trim());
                 top.Controls.Add(btnFree);
+                var btnGift = new Button { Text = "هدية (F6)", AutoSize = true, Margin = new Padding(4, 6, 4, 0), BackColor = Color.FromArgb(220, 245, 225) };
+                btnGift.Click += (a, b) => ToggleGift();
+                if (!Session.Can(Perm.Discount)) { btnGift.Enabled = false; btnGift.Text = "هدية (تحتاج صلاحية الخصم)"; }
+                top.Controls.Add(btnGift);
             }
 
             top.Controls.Add(UI.Lbl(sale ? "الزبون:" : "المورد:"));
@@ -286,6 +309,7 @@ namespace ShopManager
             else if (e.KeyCode == Keys.F3) { e.Handled = true; OpenPicker(txtBarcode.Text); }
             else if (e.KeyCode == Keys.F5) { e.Handled = true; ClearForm(); }
             else if (e.KeyCode == Keys.F4 && sale) { e.Handled = true; AddFreeLine(txtBarcode.Text.Trim()); }
+            else if (e.KeyCode == Keys.F6 && sale) { e.Handled = true; ToggleGift(); }
             else if (e.Control && e.KeyCode == Keys.Z && !grid.IsCurrentCellInEditMode && (ActiveControl != txtBarcode || txtBarcode.Text == "") && !(ActiveControl is ComboBox))
             { e.Handled = true; e.SuppressKeyPress = true; DoUndo(); }
         }
@@ -381,7 +405,7 @@ namespace ShopManager
             }
             foreach (DataGridViewRow r in grid.Rows)
             {
-                if (Convert.ToInt32(r.Cells["Id"].Value) == id)
+                if (Convert.ToInt32(r.Cells["Id"].Value) == id && !IsGift(r))     // لا يُجمع مع سطر الهدية
                 {
                     double q = Db.Num(Convert.ToString(r.Cells["Qty"].Value));
                     r.Cells["Qty"].Value = (q + qty).ToString("0.##", Inv);
@@ -439,7 +463,7 @@ namespace ShopManager
                 {
                     DataGridViewRow same = null;
                     foreach (DataGridViewRow r in grid.Rows)
-                        if (KindOf(r) == KindFree && Convert.ToString(r.Cells["Name"].Value) == n) same = r;
+                        if (KindOf(r) == KindFree && !IsGift(r) && Convert.ToString(r.Cells["Name"].Value) == n) same = r;
                     if (same == null) break;
                     if (Math.Abs(Db.Num(Convert.ToString(same.Cells["Price"].Value)) - d.Price) < 1e-9)
                     {
@@ -456,6 +480,112 @@ namespace ShopManager
                 Recalc();
                 Status("أُضيف البند \"" + n + "\" إلى الفاتورة فقط (ليس في قائمة الأصناف).", false);
             }
+            txtBarcode.Focus();
+        }
+
+        /// <summary>
+        /// يجعل السطر المحدد هدية للزبون (سعره 0 ويُطبع "هدية")، أو يلغي الهدية ويرجع السعر الأصلي.
+        /// إن كانت الكمية أكثر من 1 يُسأل عن عدد القطع الهدية، فتُفصل في سطر مستقل (مثلاً 2 بالسعر + 1 هدية).
+        /// </summary>
+        void ToggleGift()
+        {
+            if (!sale) return;
+            if (!Session.Can(Perm.Discount)) { Status("تسجيل الهدية يحتاج صلاحية الخصم.", true); return; }
+            grid.EndEdit();
+            var r = grid.CurrentRow;
+            if (r == null) { Status("اختر السطر الذي تريد جعله هدية ثم اضغط (هدية F6).", true); txtBarcode.Focus(); return; }
+            string name = Convert.ToString(r.Cells["Name"].Value);
+            if (KindOf(r) == KindOpen) { Status("الرصيد والبزورات تُباع بمبلغ يُحدَّد عند البيع، ولا تُسجَّل هدية.", true); txtBarcode.Focus(); return; }
+
+            if (IsGift(r))
+            {
+                PushDraft("إلغاء الهدية");
+                string price0 = Convert.ToString(r.Cells["Gift"].Value);
+                string plain = name.EndsWith(GiftSuffix) ? name.Substring(0, name.Length - GiftSuffix.Length) : name;
+                // سطر الصنف نفسه بنفس السعر موجود: تعود القطع إليه بدل سطرين بنفس الاسم
+                DataGridViewRow back = null;
+                foreach (DataGridViewRow g in grid.Rows)
+                    if (g != r && !IsGift(g) && Convert.ToString(g.Cells["Id"].Value) == Convert.ToString(r.Cells["Id"].Value)
+                        && Convert.ToString(g.Cells["Name"].Value) == plain
+                        && Math.Abs(Db.Num(Convert.ToString(g.Cells["Price"].Value)) - Db.Num(price0)) < 1e-9) back = g;
+                busy = true;
+                try
+                {
+                    if (back != null)
+                    {
+                        back.Cells["Qty"].Value = (Db.Num(Convert.ToString(back.Cells["Qty"].Value)) + Db.Num(Convert.ToString(r.Cells["Qty"].Value))).ToString("0.##", Inv);
+                        grid.Rows.Remove(r);
+                        grid.CurrentCell = back.Cells["Name"];
+                    }
+                    else
+                    {
+                        r.Cells["Price"].Value = price0;
+                        r.Cells["Gift"].Value = "";
+                        r.Cells["Name"].Value = plain;
+                    }
+                }
+                finally { busy = false; }
+                Recalc();
+                Status("أُلغيت الهدية: \"" + plain + "\" عاد بسعره.", false);
+                txtBarcode.Focus();
+                return;
+            }
+
+            double qty = Db.Num(Convert.ToString(r.Cells["Qty"].Value));
+            string price = Convert.ToString(r.Cells["Price"].Value);
+            if (string.IsNullOrWhiteSpace(price)) price = "0";
+            double n = qty;
+            if (qty > 1)
+            {
+                string s = Prompt.Ask("هدية", "كم قطعة من \"" + name + "\" هدية للزبون؟ (الكمية في السطر " + qty.ToString("0.##", Inv) + ")", "1");
+                if (s == null) { txtBarcode.Focus(); return; }
+                n = Db.Num(s);
+                if (n <= 0 || n > qty + 1e-9) { Status("عدد القطع الهدية يجب أن يكون بين 1 و " + qty.ToString("0.##", Inv) + ".", true); txtBarcode.Focus(); return; }
+            }
+            PushDraft("هدية");
+            // نفس الصنف له سطر هدية في الفاتورة: تُضاف القطع إليه (سطر هدية واحد لكل صنف)
+            DataGridViewRow giftRow = null;
+            foreach (DataGridViewRow g in grid.Rows)
+                if (g != r && IsGift(g) && Convert.ToString(g.Cells["Id"].Value) == Convert.ToString(r.Cells["Id"].Value)
+                    && Convert.ToString(g.Cells["Name"].Value) == name + GiftSuffix) giftRow = g;
+            if (giftRow != null)
+            {
+                busy = true;
+                try
+                {
+                    giftRow.Cells["Qty"].Value = (Db.Num(Convert.ToString(giftRow.Cells["Qty"].Value)) + n).ToString("0.##", Inv);
+                    if (n < qty - 1e-9) r.Cells["Qty"].Value = (qty - n).ToString("0.##", Inv);
+                    else grid.Rows.Remove(r);
+                    grid.CurrentCell = giftRow.Cells["Name"];
+                }
+                finally { busy = false; }
+                Recalc();
+                Status("أُضيف " + n.ToString("0.##", Inv) + " إلى هدية \"" + name + "\".", false);
+                txtBarcode.Focus();
+                return;
+            }
+            busy = true;
+            try
+            {
+                var target = r;
+                if (n < qty - 1e-9)
+                {
+                    // الباقي يبقى بسعره، والقطع الهدية في سطر جديد تحته
+                    r.Cells["Qty"].Value = (qty - n).ToString("0.##", Inv);
+                    var vals = new object[grid.Columns.Count];
+                    for (int i = 0; i < vals.Length; i++) vals[i] = r.Cells[i].Value;
+                    grid.Rows.Insert(r.Index + 1, vals);
+                    target = grid.Rows[r.Index + 1];
+                }
+                target.Cells["Qty"].Value = n.ToString("0.##", Inv);
+                target.Cells["Gift"].Value = price;
+                target.Cells["Price"].Value = "0";
+                target.Cells["Name"].Value = name + GiftSuffix;
+                grid.CurrentCell = target.Cells["Name"];
+            }
+            finally { busy = false; }
+            Recalc();
+            Status("سُجّل \"" + name + "\" × " + n.ToString("0.##", Inv) + " هدية للزبون (بلا سعر، ويُنقص من المخزون).", false);
             txtBarcode.Focus();
         }
 
@@ -610,7 +740,8 @@ namespace ShopManager
 
             DataTable it = Db.Query(sale
                 ? "SELECT si.ProductId, si.Name, si.Qty, si.UnitPrice AS Price, IFNULL(p.Stock,0) AS Stock, si.UnitCost AS Cost, " +
-                  "CASE WHEN IFNULL(si.ProductId,0)=0 THEN '" + KindFree + "' WHEN IFNULL(p.OpenPrice,0)=1 THEN '" + KindOpen + "' ELSE '' END AS Kind " +
+                  "CASE WHEN IFNULL(si.ProductId,0)=0 THEN '" + KindFree + "' WHEN IFNULL(p.OpenPrice,0)=1 THEN '" + KindOpen + "' ELSE '' END AS Kind, " +
+                  "IFNULL(si.Gift,0) AS Gift, IFNULL(p.SellPrice,0) AS SellNow " +
                   "FROM SaleItems si LEFT JOIN Products p ON p.Id=si.ProductId WHERE si.SaleId=@p0 ORDER BY si.Id"
                 : "SELECT pi.ProductId, IFNULL(pr.Name,'(صنف محذوف)') AS Name, pi.Qty, pi.UnitCost AS Price, IFNULL(pr.Stock,0) AS Stock, 0 AS Cost, '' AS Kind FROM PurchaseItems pi LEFT JOIN Products pr ON pr.Id=pi.ProductId WHERE pi.PurchaseId=@p0 ORDER BY pi.Id", editId);
 
@@ -626,7 +757,9 @@ namespace ShopManager
                     grid.Rows.Add(r["ProductId"] is DBNull ? 0 : r["ProductId"], Convert.ToString(r["Name"]), q.ToString("0.##", Inv), price.ToString("0.##", Inv), "",
                                   kind == "" ? shownStock.ToString("0.##", Inv) : "—", sale ? "" : price.ToString("0.##", Inv),
                                   kind, kind == KindFree ? Db.D(r["Cost"]).ToString("0.##", Inv) : "",
-                                  sale && kind != KindOpen && Db.D(r["Cost"]) > 0 ? Db.D(r["Cost"]).ToString("#,0", Inv) : "");   // كلفة وقت البيع
+                                  sale && kind != KindOpen && Db.D(r["Cost"]) > 0 ? Db.D(r["Cost"]).ToString("#,0", Inv) : "",   // كلفة وقت البيع
+                                  // هدية محفوظة: سعرها الأصلي غير مخزّن، فيُعتمد سعر البيع الحالي إن أُلغيت الهدية
+                                  sale && Db.D(r["Gift"]) == 1 ? Db.D(r["SellNow"]).ToString("0.##", Inv) : "");
                 }
                 if (!sale)
                 {
@@ -661,7 +794,7 @@ namespace ShopManager
         {
             var d = new Draft { Party = cmbParty.Text, Discount = txtDiscount.Text, Paid = txtPaid.Text, InvNo = txtInvNo.Text };
             foreach (DataGridViewRow r in grid.Rows)
-                d.Rows.Add(new object[] { r.Cells["Id"].Value, r.Cells["Name"].Value, r.Cells["Qty"].Value, r.Cells["Price"].Value, r.Cells["Total"].Value, r.Cells["Stock"].Value, r.Cells["Prev"].Value, r.Cells["Kind"].Value, r.Cells["Cost"].Value, r.Cells["CostSyp"].Value });
+                d.Rows.Add(new object[] { r.Cells["Id"].Value, r.Cells["Name"].Value, r.Cells["Qty"].Value, r.Cells["Price"].Value, r.Cells["Total"].Value, r.Cells["Stock"].Value, r.Cells["Prev"].Value, r.Cells["Kind"].Value, r.Cells["Cost"].Value, r.Cells["CostSyp"].Value, r.Cells["Gift"].Value });
             return d;
         }
 
@@ -745,11 +878,12 @@ namespace ShopManager
                     {
                         string kind = KindOf(r);
                         double st = Db.Num(Convert.ToString(r.Cells["Stock"].Value));
-                        r.DefaultCellStyle.BackColor = kind == KindFree ? Color.FromArgb(255, 250, 220)          // بند غير مسجّل
+                        r.DefaultCellStyle.BackColor = IsGift(r) ? Color.FromArgb(225, 248, 230)                 // هدية
+                                                     : kind == KindFree ? Color.FromArgb(255, 250, 220)          // بند غير مسجّل
                                                      : kind == "" && q > st ? Color.MistyRose : Color.White;
                         // سعر بيع أقل من سعر الشراء: الخانة بالأحمر
                         double cs = Db.Num(Convert.ToString(r.Cells["CostSyp"].Value).Replace(",", ""));
-                        r.Cells["CostSyp"].Style.ForeColor = cs > 0 && p < cs ? Color.Firebrick : Color.Empty;
+                        r.Cells["CostSyp"].Style.ForeColor = cs > 0 && p < cs && !IsGift(r) ? Color.Firebrick : Color.Empty;
                     }
                     else
                     {
@@ -840,15 +974,16 @@ namespace ShopManager
                 if (q <= 0) { UI.Warn(this, "الكمية غير صحيحة للصنف: " + r.Cells["Name"].Value); return false; }
                 string kind = KindOf(r);
                 if (sale && kind == "" && q > Db.Num(Convert.ToString(r.Cells["Stock"].Value))) overStock = true;
-                lines.Add(new Line { Id = Convert.ToInt32(r.Cells["Id"].Value), Name = Convert.ToString(r.Cells["Name"].Value), Kind = kind, Qty = q, Price = p,
-                                     Prev = Db.Num(Convert.ToString(r.Cells["Prev"].Value)), Cost = Db.Num(Convert.ToString(r.Cells["Cost"].Value)) });
+                bool gift = sale && IsGift(r);
+                lines.Add(new Line { Id = Convert.ToInt32(r.Cells["Id"].Value), Name = Convert.ToString(r.Cells["Name"].Value), Kind = kind, Qty = q, Price = gift ? 0 : p,
+                                     Prev = Db.Num(Convert.ToString(r.Cells["Prev"].Value)), Cost = Db.Num(Convert.ToString(r.Cells["Cost"].Value)), Gift = gift });
             }
             if (lines.Count == 0) { UI.Warn(this, "الفاتورة فارغة."); return false; }
 
             // صنف بسعر صفر (غالباً صنف جديد لم يُسعَّر بعد): يُمنع البيع، إلا لمن يملك صلاحية الخصم إن أكّد أنه مجاني
             if (sale)
             {
-                var free = lines.FindAll(l => l.Price <= 0).ConvertAll(l => "• " + l.Name);
+                var free = lines.FindAll(l => l.Price <= 0 && !l.Gift).ConvertAll(l => "• " + l.Name);   // الهدية مقصودة بلا سعر
                 if (free.Count > 0)
                 {
                     string list = string.Join("\n", free.GetRange(0, Math.Min(free.Count, 10)));
@@ -981,8 +1116,8 @@ namespace ShopManager
                                     }
                                 }
                             }
-                            Db.ExecTx(c, tx, "INSERT INTO SaleItems(SaleId,ProductId,Name,Qty,UnitPrice,UnitCost) VALUES(@p0,@p1,@p2,@p3,@p4,@p5)",
-                                saleId, l.Id, l.Name, l.Qty, l.Price, cost);
+                            Db.ExecTx(c, tx, "INSERT INTO SaleItems(SaleId,ProductId,Name,Qty,UnitPrice,UnitCost,Gift) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6)",
+                                saleId, l.Id, l.Name, l.Qty, l.Price, cost, l.Gift ? 1 : 0);
                             Db.ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)-@p0 WHERE Id=@p1", l.Qty, l.Id);
                         }
                         if (extra > 0 && partyId != 0)

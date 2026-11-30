@@ -283,16 +283,60 @@ namespace ShopManager
     /// <summary>كشف حساب زبون أو مورد. للمورد: رصيد تراكمي منفصل بالدولار وبالليرة.</summary>
     public class StatementForm : Form
     {
+        readonly DataGridView grid = new DataGridView();
+        readonly Label lbl = new Label();
+        readonly CheckBox chkCash = new CheckBox();
+        readonly string type, name;
+        readonly int id;
+
         public StatementForm(string type, int id, string name)
         {
+            this.type = type; this.id = id; this.name = name;
             UI.Rtl(this);
             Text = "كشف حساب: " + name;
             Width = 1000; Height = 640;
             StartPosition = FormStartPosition.CenterParent;
             bool cust = type == "C";
 
+            UI.SetupGrid(grid, true);
+            grid.CellDoubleClick += (a, b) =>
+            {
+                if (b.RowIndex < 0) return;
+                long invId = Convert.ToInt64(grid.Rows[b.RowIndex].Cells[0].Value);
+                if (invId <= 0)
+                {
+                    string desc = Convert.ToString(grid.Rows[b.RowIndex].Cells[2].Value);
+                    if (cust && desc.StartsWith("رصيد سابق")) UI.Info(this, "هذا رصيد سابق مستورد من دفترك القديم ولا توجد له فاتورة.");
+                    return;
+                }
+                string h = (cust ? "فاتورة بيع رقم " : "فاتورة مشتريات رقم ") + invId;
+                new InvoiceDetailsForm(cust, (int)invId, h).Show();
+            };
+            lbl.Dock = DockStyle.Top; lbl.Height = 50; lbl.Font = new Font("Segoe UI", 13, FontStyle.Bold);
+            lbl.Padding = new Padding(10, 12, 0, 0);
+            Controls.Add(grid);
+            if (cust)
+            {
+                // الفواتير المدفوعة نقداً بالكامل مخفية افتراضياً؛ هذا الخيار يعرض الكشف الكامل
+                chkCash.Text = "إظهار الفواتير النقدية (المدفوعة بالكامل عند البيع)";
+                chkCash.Dock = DockStyle.Top; chkCash.Height = 30; chkCash.Padding = new Padding(10, 0, 10, 0);
+                chkCash.CheckedChanged += (a, b) => Fill();
+                Controls.Add(chkCash);
+            }
+            Controls.Add(lbl);
+            Fill();
+        }
+
+        /// <summary>
+        /// للزبون: الفاتورة المدفوعة نقداً بالكامل (المدفوع = الصافي) لا تغيّر الرصيد، فتُخفى ما لم يُختر
+        /// "إظهار الفواتير النقدية"، حتى لا يمتلئ كشف الدين بما لا يخصّه. الرصيد نفسه لا يتغيّر.
+        /// </summary>
+        void Fill()
+        {
+            bool cust = type == "C";
+            string cashFilter = cust && !chkCash.Checked ? "AND ABS(IFNULL(Net,0) - IFNULL(Paid,0)) > 0.0001 " : "";
             string sql = cust
-                ? "SELECT Date AS d, 'فاتورة بيع رقم ' || Id AS t, 'SYP' AS cur, Net AS debit, Paid AS credit, Id AS inv FROM Sales WHERE CustomerId=@p0 " +
+                ? "SELECT Date AS d, 'فاتورة بيع رقم ' || Id AS t, 'SYP' AS cur, Net AS debit, Paid AS credit, Id AS inv FROM Sales WHERE CustomerId=@p0 " + cashFilter +
                   "UNION ALL SELECT Date, 'دفعة ' || IFNULL(Note,''), 'SYP', 0, Amount, 0 FROM Payments WHERE PartyType='C' AND PartyId=@p0 " +
                   "UNION ALL SELECT Date, 'مرتجع من فاتورة رقم ' || SaleId, 'SYP', 0, DebtReduction, SaleId FROM SaleReturns WHERE CustomerId=@p0 AND DebtReduction>0 " +
                   "UNION ALL SELECT IFNULL(OpeningDate,''), 'رصيد سابق (مستورد من الدفتر القديم)', 'SYP', OpeningBalance, 0, 0 FROM Customers WHERE Id=@p0 AND IFNULL(OpeningBalance,0)<>0 ORDER BY d"
@@ -324,8 +368,6 @@ namespace ShopManager
                 else t.Rows.Add(inv, d, Convert.ToString(r["t"]), cur == "USD" ? "$" : "ل.س", debit, credit, runUsd, runSyp);
             }
 
-            var grid = new DataGridView();
-            UI.SetupGrid(grid, true);
             grid.DataSource = t;
             foreach (DataGridViewColumn c in grid.Columns)
             {
@@ -335,31 +377,11 @@ namespace ShopManager
             }
             UI.Col(grid, 0).Visible = false;
             UI.Col(grid, 2).FillWeight = 160;
-            grid.CellDoubleClick += (a, b) =>
-            {
-                if (b.RowIndex < 0) return;
-                long invId = Convert.ToInt64(grid.Rows[b.RowIndex].Cells[0].Value);
-                if (invId <= 0)
-                {
-                    string desc = Convert.ToString(grid.Rows[b.RowIndex].Cells[2].Value);
-                    if (cust && desc.StartsWith("رصيد سابق")) UI.Info(this, "هذا رصيد سابق مستورد من دفترك القديم ولا توجد له فاتورة.");
-                    return;
-                }
-                string h = (cust ? "فاتورة بيع رقم " : "فاتورة مشتريات رقم ") + invId;
-                new InvoiceDetailsForm(cust, (int)invId, h).Show();
-            };
 
             string head = name + "   |   الرصيد الحالي: " +
                 (cust ? runSyp.ToString("N0") + " ل.س" : runUsd.ToString("N2") + " $   و   " + runSyp.ToString("N0") + " ل.س");
             bool owed = runSyp > 0 || (!cust && runUsd > 0);
-            var lbl = new Label
-            {
-                Dock = DockStyle.Top, Height = 50, Font = new Font("Segoe UI", 13, FontStyle.Bold),
-                Padding = new Padding(10, 12, 0, 0),
-                Text = head + (owed ? (cust ? "   (مطلوب منه)" : "   (مطلوب منا)") : "")
-            };
-            Controls.Add(grid);
-            Controls.Add(lbl);
+            lbl.Text = head + (owed ? (cust ? "   (مطلوب منه)" : "   (مطلوب منا)") : "");
         }
     }
 }

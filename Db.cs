@@ -478,6 +478,16 @@ namespace ShopManager
                 Exec("UPDATE Products SET OpenPrice=1 WHERE Name IN ('رصيد / وحدات','بزورات')");
             }
 
+            // عملة الشراء صارت قائمة منسدلة (SYP أو USD فقط): أي قيمة قديمة مكتوبة باليد تُوحَّد بنفس قاعدة الحفظ
+            Exec("UPDATE Products SET CostCurrency = CASE WHEN UPPER(IFNULL(CostCurrency,'')) LIKE '%USD%' OR IFNULL(CostCurrency,'') LIKE '%$%' " +
+                 "OR IFNULL(CostCurrency,'') LIKE '%دولار%' THEN 'USD' ELSE 'SYP' END WHERE IFNULL(CostCurrency,'') NOT IN ('USD','SYP')");
+
+            // بند هدية في فاتورة المبيع: سعره 0 ويُطبع "هدية"، وكلفته تبقى فتظهر في الأرباح
+            bool hasGift = false;
+            foreach (DataRow r in Query("PRAGMA table_info(SaleItems)").Rows)
+                if (Convert.ToString(r["name"]) == "Gift") hasGift = true;
+            if (!hasGift) Exec("ALTER TABLE SaleItems ADD COLUMN Gift INTEGER DEFAULT 0");
+
             if (!hasCur) Exec("ALTER TABLE Payments ADD COLUMN Currency TEXT DEFAULT 'SYP'");
             if (!hasRate) Exec("ALTER TABLE Payments ADD COLUMN Rate REAL DEFAULT 1");
 

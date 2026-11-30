@@ -50,7 +50,7 @@ namespace ShopManager
                 "FROM Sales s LEFT JOIN Customers c ON c.Id=s.CustomerId LEFT JOIN Users u ON u.Id=s.UserId WHERE s.Id=@p0", saleId);
             if (h.Rows.Count == 0) return;
             DataRow head = h.Rows[0];
-            DataTable items = Db.Query("SELECT Name, Qty, UnitPrice FROM SaleItems WHERE SaleId=@p0 ORDER BY Id", saleId);
+            DataTable items = Db.Query("SELECT Name, Qty, UnitPrice, IFNULL(Gift,0) AS Gift FROM SaleItems WHERE SaleId=@p0 ORDER BY Id", saleId);
 
             var m = new Model { Title = "فاتورة مبيع", PriceHeader = "السعر" };
             string cust = Convert.ToString(head["CName"]);
@@ -65,7 +65,15 @@ namespace ShopManager
             foreach (DataRow r in items.Rows)
             {
                 double q = Db.D(r["Qty"]), p = Db.D(r["UnitPrice"]);
-                m.Rows.Add(new[] { Convert.ToString(r["Name"]), q.ToString("0.##"), p.ToString("N0"), (q * p).ToString("N0") });
+                string name = Convert.ToString(r["Name"]);
+                if (Db.D(r["Gift"]) == 1)
+                {
+                    // هدية للزبون: "هدية" بدل السعر والمجموع (الاسم بلا لاحقة " (هدية)" لأن السعر يقولها)
+                    if (name.EndsWith(" (هدية)")) name = name.Substring(0, name.Length - " (هدية)".Length);
+                    m.Rows.Add(new[] { name, q.ToString("0.##"), "هدية", "هدية" });
+                    continue;
+                }
+                m.Rows.Add(new[] { name, q.ToString("0.##"), p.ToString("N0"), (q * p).ToString("N0") });
             }
             m.Totals.Add(new Total { Label = "المجموع", Value = Db.D(head["Total"]).ToString("N0") });
             if (Db.D(head["Discount"]) > 0) m.Totals.Add(new Total { Label = "الخصم", Value = Db.D(head["Discount"]).ToString("N0") });
