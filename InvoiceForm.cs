@@ -265,6 +265,9 @@ namespace ShopManager
                 var btnPrint = new Button { Text = "حفظ وطباعة (F9)", Height = 44, Width = 170, Font = new Font("Segoe UI", 12, FontStyle.Bold), Margin = new Padding(4, 2, 4, 0) };
                 btnPrint.Click += (a, b) => DoSave(true);
                 bottom.Controls.Add(btnPrint);
+                var btnWa = new Button { Text = "حفظ وواتساب", Height = 44, Width = 150, Font = new Font("Segoe UI", 12, FontStyle.Bold), BackColor = Color.FromArgb(214, 238, 214), Margin = new Padding(4, 2, 4, 0) };
+                btnWa.Click += (a, b) => DoSave(false, true);
+                bottom.Controls.Add(btnWa);
             }
             var btnDel = new Button { Text = "حذف السطر (Del)", Height = 44, Width = 150, Font = new Font("Segoe UI", 12), Margin = new Padding(4, 2, 4, 0) };
             btnDel.Click += (a, b) => DeleteLine();
@@ -936,12 +939,14 @@ namespace ShopManager
         }
 
         // ---------------- الحفظ ----------------
-        void DoSave(bool print)
+        void DoSave(bool print, bool whatsapp = false)
         {
             if (!Save()) return;
             int id = lastId;
             // الطباعة الفورية: كل فاتورة بيع تُحفظ تُطبع إيصال 80mm مباشرة
             if (sale && InvoicePrinter.AutoPrint) { InvoicePrinter.PrintSaleReceipt(id); print = false; }
+            // صورة الفاتورة للزبون على واتساب (تُنسخ ويُفتح واتساب)
+            if (whatsapp && sale) WhatsApp.SendSale(this, id);
             if (editId > 0)
             {
                 if (print && sale) InvoicePrinter.ShowSale(id);

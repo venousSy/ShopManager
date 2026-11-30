@@ -508,6 +508,8 @@ namespace ShopManager
             foreach (DataRow r in Query("PRAGMA table_info(Customers)").Rows)
                 if (Convert.ToString(r["name"]) == "Note") hasNote = true;
             if (!hasNote) Exec("ALTER TABLE Customers ADD COLUMN Note TEXT");
+            // الأسطر التي يطويها المستخدم بنفسه في كشف حساب الزبون (من سطر إلى سطر، بمفتاح ثابت لكل سطر مثل S12 أو L345)
+            Exec("CREATE TABLE IF NOT EXISTS StatementFolds(Id INTEGER PRIMARY KEY AUTOINCREMENT, CustomerId INTEGER NOT NULL, FromKey TEXT NOT NULL, ToKey TEXT NOT NULL)");
 
             // من قام بالعملية: عمود UserId يُملأ تلقائياً بالمستخدم الحالي (Settings.session_user) عند الإضافة.
             // الشرط "NEW.UserId IS NULL" يحفظ المستخدم الأصلي عند إعادة إدراج صف بالتراجع.

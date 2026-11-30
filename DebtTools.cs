@@ -83,8 +83,17 @@ namespace ShopManager
             b1.Click += (a, b) => OpenDetails();
             var b2 = new Button { Text = "طباعة الفاتورة", AutoSize = true, Margin = new Padding(6, 8, 4, 0) };
             b2.Click += (a, b) => { int id; if (CurrentId(out id) && id > 0) InvoicePrinter.ShowSale(id); };
+            var b3 = new Button { Text = "واتساب الفاتورة", AutoSize = true, Margin = new Padding(6, 8, 4, 0), BackColor = Color.FromArgb(214, 238, 214) };
+            b3.Click += (a, b) =>
+            {
+                int id;
+                if (!CurrentId(out id)) return;
+                if (id > 0) WhatsApp.SendSale(this, id);
+                else UI.Info(this, "هذا دين من دفترك القديم ولا توجد له فاتورة. لإرسال الحساب كله: كشف الحساب ← إرسال الكشف على واتساب.");
+            };
             bar.Controls.Add(b1);
             bar.Controls.Add(b2);
+            bar.Controls.Add(b3);
 
             Controls.Add(grid);
             Controls.Add(bar);

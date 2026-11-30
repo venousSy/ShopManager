@@ -67,6 +67,7 @@ namespace ShopManager
             bool canReturn = Session.Can(sales ? Perm.SaleReturns : Perm.PurchaseReturns);
             if (canEdit) bar.Controls.Add(Btn("فتح الفاتورة للتعديل", (a, b) => EditCurrent()));
             bar.Controls.Add(Btn("طباعة الفاتورة", (a, b) => PrintCurrent()));
+            if (sales) bar.Controls.Add(Btn("واتساب", (a, b) => { int wid; if (CurrentId(out wid)) WhatsApp.SendSale(this, wid); }));
             if (canReturn) bar.Controls.Add(Btn("مرتجع من الفاتورة", (a, b) => OpenReturn()));
             if (canEdit) bar.Controls.Add(Btn("إلغاء الفاتورة", (a, b) => CancelInvoice()));
             if (canEdit) bar.Controls.Add(UndoStack.MakeButton(DoUndo));
@@ -245,6 +246,17 @@ namespace ShopManager
 
             var lbl = new Label { Dock = DockStyle.Top, Height = 70, Padding = new Padding(10, 10, 10, 0), Text = head, Font = new Font("Segoe UI", 11, FontStyle.Bold) };
             Controls.Add(grid);
+            if (sale)
+            {
+                var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 54, Padding = new Padding(8, 6, 8, 0), BackColor = Color.FromArgb(235, 242, 250) };
+                var bp = new Button { Text = "طباعة الفاتورة", AutoSize = true, Margin = new Padding(6, 4, 4, 0) };
+                bp.Click += (a, b) => InvoicePrinter.ShowSale(id);
+                var bw = new Button { Text = "واتساب", AutoSize = true, Margin = new Padding(6, 4, 4, 0), BackColor = Color.FromArgb(214, 238, 214) };
+                bw.Click += (a, b) => WhatsApp.SendSale(this, id);
+                bar.Controls.Add(bp);
+                bar.Controls.Add(bw);
+                Controls.Add(bar);
+            }
             Controls.Add(lbl);
         }
     }

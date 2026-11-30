@@ -307,9 +307,10 @@ namespace ShopManager
         /// جدول بأعمدة (الصنف | السعر | العدد | المجموع)، عدد الأصناف، الإجماليات مع الصافي في مربع بارز، ثم الشكر.
         /// الوحدة 1/100 إنش. النص بلا تنعيم (أبيض/أسود صافٍ) لأن الطابعة الحرارية تطبع التنعيم الرمادي نقاطاً باهتة.
         /// </summary>
-        static float DrawReceipt(Graphics g, Model m, float L, float W, string shop, string phone, bool draw)
+        static float DrawReceipt(Graphics g, Model m, float L, float W, string shop, string phone, bool draw, bool screen = false)
         {
-            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.SingleBitPerPixelGridFit;
+            // للشاشة (صورة واتساب) نص ناعم؛ للطابعة الحرارية أبيض/أسود صافٍ
+            g.TextRenderingHint = screen ? System.Drawing.Text.TextRenderingHint.AntiAliasGridFit : System.Drawing.Text.TextRenderingHint.SingleBitPerPixelGridFit;
             const string F = "Tahoma";   // أوضح خط عربي على دقة الطابعات الحرارية المنخفضة
             using (var fShop = new Font(F, 15, FontStyle.Bold))
             using (var fBanner = new Font(F, 11, FontStyle.Bold))
@@ -443,6 +444,28 @@ namespace ShopManager
                 }
                 bmp.Save(file, System.Drawing.Imaging.ImageFormat.Png);
             }
+        }
+
+        /// <summary>صورة إيصال فاتورة بيع للإرسال على واتساب (نفس تصميم الإيصال، بنص ناعم ودقة 220 نقطة/إنش). null إن لم توجد.</summary>
+        public static Bitmap SaleImage(int saleId)
+        {
+            Model m = SaleModel(saleId);
+            if (m == null) return null;
+            string shop = Db.Get("shop_name"), phone = Db.Get("shop_phone");
+            const float dpi = 220f;
+            float L = (PaperWidth80 - ReceiptMaxWidth) / 2f;      // هامش متساوٍ يميناً ويساراً
+            float h;
+            using (var b0 = new Bitmap(1, 1))
+            using (var g0 = Graphics.FromImage(b0)) { g0.PageUnit = GraphicsUnit.Document; g0.PageScale = 3f; h = DrawReceipt(g0, m, L, ReceiptMaxWidth, shop, phone, false, true); }
+            var bmp = new Bitmap((int)(PaperWidth80 * dpi / 100), (int)((h - 10) * dpi / 100));
+            bmp.SetResolution(dpi, dpi);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.White);
+                g.PageUnit = GraphicsUnit.Document; g.PageScale = 3f;
+                DrawReceipt(g, m, L, ReceiptMaxWidth, shop, phone, true, true);
+            }
+            return bmp;
         }
 
         static void DrawRow(Graphics g, Pen pen, float L, float W, float y, float rh, float[] fr, string[] cells, Font f, StringFormat ctr, StringFormat rtl, bool header)
