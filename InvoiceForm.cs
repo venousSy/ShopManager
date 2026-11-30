@@ -202,6 +202,8 @@ namespace ShopManager
                 top.Controls.Add(UI.Lbl("الرصيد السابق للزبون:"));
                 top.Controls.Add(lblPrev);
                 cmbParty.TextChanged += (a, b) => UpdatePrev();
+                // الزبون النقدي (بلا اسم) مدفوع كامل دائماً؛ الزبون المسمّى يجب إدخال مدفوعه
+                cmbParty.TextChanged += (a, b) => { txtPaid.PlaceholderText = NeedsPaid ? "(أدخل المدفوع)" : "(كامل)"; Recalc(); };
             }
 
             if (!sale)
@@ -905,7 +907,8 @@ namespace ShopManager
                 }
                 double disc = Db.Num(txtDiscount.Text);
                 double net = Math.Max(sub - disc, 0);
-                double paid = string.IsNullOrWhiteSpace(txtPaid.Text) ? net : Db.Num(txtPaid.Text);
+                // بيع لزبون مسمّى: الخانة الفارغة تعني "لم يُدخل بعد" (0)؛ غير ذلك تعني "مدفوع كامل"
+                double paid = string.IsNullOrWhiteSpace(txtPaid.Text) ? (NeedsPaid ? 0 : net) : Db.Num(txtPaid.Text);
                 double rem = Math.Max(net - paid, 0);
                 string f = sale ? "N0" : "N2";
                 lblSub.Text = sub.ToString(f);
@@ -924,6 +927,9 @@ namespace ShopManager
             finally { busy = false; }
             Changed?.Invoke();
         }
+
+        /// بيع لزبون مسمّى: المدفوع إلزامي. الزبون النقدي (اسم فارغ) يُعتبر مدفوعاً كاملاً.
+        bool NeedsPaid => sale && cmbParty.Text.Trim() != "";
 
         void ClearForm(bool record = true)
         {
@@ -1017,6 +1023,13 @@ namespace ShopManager
             foreach (var l in lines) sub += l.Qty * l.Price;
             double disc = Db.Num(txtDiscount.Text);
             double net = Math.Max(sub - disc, 0);
+            // فاتورة البيع لزبون مسمّى لا تُحفظ قبل إدخال المدفوع صراحةً (ولو 0 للبيع بالدين)
+            if (NeedsPaid && string.IsNullOrWhiteSpace(txtPaid.Text))
+            {
+                UI.Warn(this, "أدخل المبلغ المدفوع قبل حفظ الفاتورة.\n(اكتب 0 إن كانت الفاتورة كلها دَيناً)");
+                txtPaid.Focus();
+                return false;
+            }
             double paid = string.IsNullOrWhiteSpace(txtPaid.Text) ? net : Db.Num(txtPaid.Text);
             string party = cmbParty.Text.Trim();
             lastExtra = 0; lastExtraPayId = 0;
