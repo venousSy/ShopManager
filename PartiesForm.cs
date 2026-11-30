@@ -243,6 +243,12 @@ namespace ShopManager
         readonly string type, name;
         readonly int id;
 
+        // طي الحساب المُصفّى (للزبون): كل الأسطر حتى آخر سطر صار فيه الرصيد صفراً بالضبط تُجمع في سطر واحد
+        // أول الكشف رقمه SummaryId، والضغط عليه يفتحها أو يطويها. يبدأ الكشف مطوياً كل مرة يُفتح.
+        const long SummaryId = -2;
+        bool expanded;
+        DateTime lastToggle = DateTime.MinValue;
+
         public StatementForm(string type, int id, string name)
         {
             this.type = type; this.id = id; this.name = name;
@@ -253,10 +259,17 @@ namespace ShopManager
             bool cust = type == "C";
 
             UI.SetupGrid(grid, true);
+            grid.CellClick += (a, b) => { if (b.RowIndex >= 0 && IsSummary(b.RowIndex)) Toggle(); };
+            grid.KeyDown += (a, b) =>
+            {
+                if (b.KeyCode == Keys.Space && grid.CurrentRow != null && IsSummary(grid.CurrentRow.Index)) { b.Handled = true; Toggle(); }
+            };
+            grid.DataBindingComplete += (a, b) => StyleRows();
             grid.CellDoubleClick += (a, b) =>
             {
                 if (b.RowIndex < 0) return;
                 long invId = Convert.ToInt64(grid.Rows[b.RowIndex].Cells[0].Value);
+                if (invId == SummaryId) return;      // الضغطة الأولى فتحته أو طوته
                 if (invId <= 0)
                 {
                     string desc = Convert.ToString(grid.Rows[b.RowIndex].Cells[2].Value);
@@ -316,6 +329,7 @@ namespace ShopManager
             t.Columns.Add("الرصيد (ل.س)", typeof(double));
 
             double runUsd = 0, runSyp = 0;
+            var rows = new List<object[]>();
             foreach (DataRow r in src.Rows)
             {
                 double debit = Db.D(r["debit"]), credit = Db.D(r["credit"]);
@@ -324,13 +338,43 @@ namespace ShopManager
                 string d = Convert.ToString(r["d"]);
                 if (d.Length > 16) d = d.Substring(0, 16);
                 long inv = Convert.ToInt64(r["inv"]);
-                if (cust) t.Rows.Add(inv, d, Convert.ToString(r["t"]), "ل.س", debit, credit, runSyp);
-                else t.Rows.Add(inv, d, Convert.ToString(r["t"]), cur == "USD" ? "$" : "ل.س", debit, credit, runUsd, runSyp);
+                if (cust) rows.Add(new object[] { inv, d, Convert.ToString(r["t"]), "ل.س", debit, credit, runSyp });
+                else rows.Add(new object[] { inv, d, Convert.ToString(r["t"]), cur == "USD" ? "$" : "ل.س", debit, credit, runUsd, runSyp });
             }
+
+            // الطي للزبون فقط: آخر سطر صار عنده الرصيد صفراً بالضبط (الرصيد السالب لا يُعدّ تصفيراً)
+            int lastZero = -1;
+            if (cust)
+                for (int i = 0; i < rows.Count; i++)
+                    if (Math.Abs((double)rows[i][6]) < 0.005) lastZero = i;
+            if (lastZero >= 0)
+            {
+                double sumD = 0, sumC = 0;
+                string from = "", to = "";
+                for (int i = 0; i <= lastZero; i++)
+                {
+                    sumD += (double)rows[i][4];
+                    sumC += (double)rows[i][5];
+                    string s = (string)rows[i][1];
+                    string day = s.Length >= 10 ? s.Substring(0, 10) : "";
+                    if (day != "") { if (from == "") from = day; to = day; }
+                }
+                // علامة LRM حول التاريخ: بعد حرف عربي يعكس ويندوز أجزاء "2026-08-13" فيظهر "13-08-2026"
+                Func<string, string> ltr = s => "‎" + s + "‎";
+                string range = from == "" ? "" : from == to ? "بتاريخ " + ltr(from) : "من " + ltr(from) + " إلى " + ltr(to);
+                // سطران داخل الخلية (يلتفّ النص، انظر StyleRows) لأن عمود البيان ضيق
+                string text = expanded
+                    ? "➖ إخفاء الحساب المُصفّى (" + (lastZero + 1) + " حركة)\n" + range
+                    : "➕ حساب مُصفّى سابق (" + (lastZero + 1) + " حركة)\n" + range + (range == "" ? "" : "  —  ") + "اضغط للإظهار";
+                t.Rows.Add(SummaryId, to, text, "ل.س", sumD, sumC, 0.0);
+            }
+            for (int i = expanded || lastZero < 0 ? 0 : lastZero + 1; i < rows.Count; i++)
+                t.Rows.Add(rows[i]);
 
             grid.DataSource = t;
             foreach (DataGridViewColumn c in grid.Columns)
             {
+                c.SortMode = DataGridViewColumnSortMode.NotSortable;   // الترتيب يكسر الرصيد التراكمي وسطر الطي
                 if (c.ValueType != typeof(double)) continue;
                 c.DefaultCellStyle.Format = "N2";
                 c.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
@@ -342,6 +386,42 @@ namespace ShopManager
                 (cust ? runSyp.ToString("N0") + " ل.س" : runUsd.ToString("N2") + " $   و   " + runSyp.ToString("N0") + " ل.س");
             bool owed = runSyp > 0 || (!cust && runUsd > 0);
             lbl.Text = head + (owed ? (cust ? "   (مطلوب منه)" : "   (مطلوب منا)") : "");
+            StyleRows();
+        }
+
+        bool IsSummary(int rowIndex)
+        {
+            return rowIndex >= 0 && rowIndex < grid.Rows.Count && Convert.ToInt64(grid.Rows[rowIndex].Cells[0].Value) == SummaryId;
+        }
+
+        /// <summary>يفتح الأسطر المطوية أو يطويها. الضغطتان المتتاليتان (نقرتان) تُحسبان مرة واحدة.</summary>
+        void Toggle()
+        {
+            if ((DateTime.Now - lastToggle).TotalMilliseconds < SystemInformation.DoubleClickTime) return;
+            lastToggle = DateTime.Now;
+            expanded = !expanded;
+            Fill();
+        }
+
+        /// <summary>سطر الطي بخط عريض وخلفية زرقاء فاتحة؛ وعند الفتح تُلوَّن أسطر التصفير (الرصيد صفر) بالأخضر الفاتح.</summary>
+        void StyleRows()
+        {
+            if (type != "C" || grid.Columns.Count == 0) return;
+            var bold = new Font(grid.DefaultCellStyle.Font ?? grid.Font, FontStyle.Bold);
+            foreach (DataGridViewRow r in grid.Rows)
+            {
+                long inv = Convert.ToInt64(r.Cells[0].Value);
+                if (inv == SummaryId)
+                {
+                    r.DefaultCellStyle.BackColor = Color.FromArgb(221, 235, 250);
+                    r.DefaultCellStyle.ForeColor = Color.FromArgb(20, 60, 120);
+                    r.DefaultCellStyle.Font = bold;
+                    r.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+                    if (grid.IsHandleCreated) grid.AutoResizeRow(r.Index, DataGridViewAutoSizeRowMode.AllCells);
+                }
+                else if (expanded && Math.Abs(Db.D(r.Cells[grid.Columns.Count - 1].Value)) < 0.005)
+                    r.DefaultCellStyle.BackColor = Color.FromArgb(222, 244, 222);
+            }
         }
     }
 }
