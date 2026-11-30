@@ -20,7 +20,7 @@ namespace ShopManager
         readonly CheckBox chkStockWarn = new CheckBox { Text = "نبّهني عند البيع بكمية أكبر من المخزون (أطفئه قبل الجرد)", AutoSize = true };
         readonly CheckBox chkBackground = new CheckBox { Text = "شغّل البرنامج مع ويندوز، وزر الإغلاق يخفيه قرب الساعة (هذا الجهاز فقط)", AutoSize = true };
         readonly Label lblScanner = new Label { AutoSize = true };
-        readonly CheckBox chkDailyBal = new CheckBox { Text = "اطبع يومياً الساعة", AutoSize = true, Margin = new Padding(0, 6, 4, 0) };
+        readonly CheckBox chkDailyBal = new CheckBox { Text = "يومياً", AutoSize = true, Margin = new Padding(0, 6, 4, 0) };
         readonly TextBox txtDailyBal = new TextBox { Width = 60 };
         const string DefaultPrinterLabel = "(الطابعة الافتراضية في ويندوز)";
         readonly TextBox txtSyncFolder = new TextBox();
@@ -61,9 +61,9 @@ namespace ShopManager
             btnDailyPreview.Click += (a, b) => DailyBalances.Print(true);
             dailyRow.Controls.Add(chkDailyBal);
             dailyRow.Controls.Add(txtDailyBal);
-            dailyRow.Controls.Add(new Label { Text = "(توقيت دمشق)", AutoSize = false, Width = 90, Height = 24, Margin = new Padding(4, 8, 4, 0) });
+            dailyRow.Controls.Add(new Label { Text = "(24 ساعة: 23:15 = 11:15 ليلاً)", AutoSize = false, Width = 190, Height = 24, Margin = new Padding(4, 8, 4, 0) });
             dailyRow.Controls.Add(btnDailyPreview);
-            Row(tl, "كشف أرصدة الزبائن (الاسم والرصيد وآخر حركة)", dailyRow);
+            Row(tl, "طباعة كشف أرصدة الزبائن، الساعة (توقيت دمشق)", dailyRow);
 
             // المزامنة: إعدادات هذا الجهاز فقط (ملف sync_config.json بجانب البرنامج)
             var syncRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Margin = new Padding(0) };

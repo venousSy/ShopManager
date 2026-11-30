@@ -17,7 +17,7 @@ namespace ShopManager
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
         public static bool Enabled { get { return Db.Get(KeyEnabled, "1") == "1"; } set { Db.Set(KeyEnabled, value ? "1" : "0"); } }
-        public static string TimeText { get { return Db.Get(KeyTime, "11:15"); } set { Db.Set(KeyTime, value); } }
+        public static string TimeText { get { return Db.Get(KeyTime, "23:15"); } set { Db.Set(KeyTime, value); } }
 
         public static bool TryParseTime(string s, out TimeSpan t)
         {
@@ -43,7 +43,19 @@ namespace ShopManager
             string today = now.ToString("yyyy-MM-dd", Inv);
             if (Db.Get(KeyLast, "") == today) return;
             Db.Set(KeyLast, today);
+            Log("طباعة تلقائية (الموعد " + TimeText + ")");
             Print(false, true);
+        }
+
+        /// <summary>سجلّ قصير لكل محاولة طباعة في daily_print.log بجانب البرنامج، لمعرفة ما جرى إن لم يخرج الورق.</summary>
+        static void Log(string msg)
+        {
+            try
+            {
+                System.IO.File.AppendAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "daily_print.log"),
+                    Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv) + "  " + msg + "\r\n");
+            }
+            catch { }
         }
 
         /// <summary>الزبائن الذين عليهم رصيد مستحق، بالترتيب الأبجدي.</summary>
@@ -58,7 +70,7 @@ namespace ShopManager
         {
             DataTable t;
             try { t = Load(); }
-            catch (Exception ex) { if (!automatic) UI.Warn(null, "تعذّر حساب الأرصدة: " + ex.Message); return; }
+            catch (Exception ex) { Log("فشل حساب الأرصدة: " + ex.Message); if (!automatic) UI.Warn(null, "تعذّر حساب الأرصدة: " + ex.Message); return; }
             string shop = Db.Get("shop_name");
             string when = Clock.Now.ToString("yyyy-MM-dd  HH:mm", Inv);
 
@@ -79,7 +91,7 @@ namespace ShopManager
             }
             if (!preview && IsVirtual(doc.PrinterSettings.PrinterName))
             {
-                if (automatic) return;   // لا طابعة إيصالات: لا نفتح "حفظ كملف" وحدها في الساعة المحددة
+                if (automatic) { Log("لم يُطبع: لا توجد طابعة إيصالات حقيقية (" + doc.PrinterSettings.PrinterName + ")"); return; }   // لا طابعة إيصالات: لا نفتح "حفظ كملف" وحدها في الساعة المحددة
                 preview = true;
             }
             doc.DefaultPageSettings.PaperSize = new PaperSize("Receipt 80mm", PaperWidth, (int)Math.Ceiling(height) + 40);
@@ -101,9 +113,11 @@ namespace ShopManager
             {
                 doc.PrintController = new StandardPrintController();
                 doc.Print();
+                Log("أُرسل إلى الطابعة " + doc.PrinterSettings.PrinterName + ": " + t.Rows.Count + " زبون");
             }
             catch (Exception ex)
             {
+                Log("فشلت الطباعة على " + doc.PrinterSettings.PrinterName + ": " + ex.Message);
                 UI.Warn(null, "تعذّرت طباعة كشف أرصدة الزبائن: " + ex.Message + "\nتأكد أن طابعة الإيصالات موصولة ومشغّلة.");
             }
         }
@@ -111,7 +125,7 @@ namespace ShopManager
         const int PaperWidth = 315;      // 80mm بوحدة 1/100 إنش
         const float MaxWidth = 279;
 
-        static bool IsVirtual(string name)
+        internal static bool IsVirtual(string name)
         {
             string n = (name ?? "").ToLowerInvariant();
             foreach (var k in new[] { "pdf", "xps", "onenote", "fax", "send to", "document writer" })
