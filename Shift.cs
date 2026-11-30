@@ -160,9 +160,22 @@ namespace ShopManager
                 return false;
             }
             var cfg = SyncConfig.Load();
+            // قبل عرض الأرقام وتسجيل الوردية: نتأكد أن التسليم ممكن، كي لا تُسجَّل الوردية مرة مع كل محاولة فاشلة
+            bool firstUpload = false;
+            if (cfg.Enabled && !PrecheckHandover(owner, cfg, out firstUpload)) return false;
             Report r = Build(cfg);
             double? counted;
             if (!AskCounted(owner, r, cfg, out counted)) return false;
+            if (firstUpload)
+            {
+                // المجلد فارغ: هذا الجهاز يصبح صاحب النسخة الأولى (مستلماً)، ثم يُسلّم عادياً بالأسفل
+                var init = cfg.Handover().Initialize();
+                if (init.Status != ShopManager.Handover.Status.Ok)
+                {
+                    UI.Warn(owner, "تعذّر رفع البيانات إلى المجلد المشترك: " + init.Message + "\nلم تُغلق الوردية. تأكد من المجلد والإنترنت ثم أعد المحاولة.");
+                    return false;
+                }
+            }
             Record(cfg, r, counted);
             if (!cfg.Enabled)
             {
@@ -184,6 +197,41 @@ namespace ShopManager
             }
             UI.Warn(owner, "تعذّر التسليم: " + res.Message + "\nبياناتك محفوظة على هذا الجهاز. تأكد من المجلد والإنترنت ثم أعد المحاولة.");
             return false;
+        }
+
+        static bool PrecheckHandover(Form owner, SyncConfig cfg, out bool firstUpload)
+        {
+            firstUpload = false;
+            var pre = cfg.Handover().Precheck();
+            switch (pre.Status)
+            {
+                case ShopManager.Handover.Status.Ok:
+                    return true;
+                case ShopManager.Handover.Status.NotInitialized:
+                    if (!UI.Confirm(owner, "المجلد المشترك فارغ، وهذا أول تسليم:\n" + cfg.Folder +
+                                           "\n\nستُرفع بيانات هذا الجهاز لتصبح النسخة المشتركة التي يستلمها الجهاز الآخر.\n(افعل هذا على جهاز واحد فقط، أول مرة.) متابعة؟")) return false;
+                    firstUpload = true;
+                    return true;
+                case ShopManager.Handover.Status.HeldByOther:
+                    UI.Warn(owner, "لا يمكن التسليم: البيانات مستلَمة الآن على جهاز \"" + pre.Ticket.Holder + "\" منذ " + pre.Ticket.HolderSince +
+                                   " (استلمها بالقوة أثناء ورديتك).\nلم تُغلق الوردية ولم يُمسح شيء. بياناتك باقية على هذا الجهاز؛ راجع صاحب المحل.");
+                    return false;
+                case ShopManager.Handover.Status.Conflict:
+                    UI.Warn(owner, "لا يمكن التسليم: هذا الجهاز لم يستلم البيانات من المجلد المشترك بعد\n" +
+                                   "(غالباً اختير مجلد المزامنة من الإعدادات دون إعادة تشغيل البرنامج).\n\n" +
+                                   "في المجلد نسخة سلّمها جهاز \"" + pre.Ticket.LastBy + "\" في " + pre.Ticket.LastAt + ".\n" +
+                                   "لم تُغلق الوردية ولم يُمسح شيء. لا تُعِد تشغيل البرنامج قبل مراجعة صاحب المحل،\nلأن إعادة التشغيل تستلم نسخة المجلد مكان بيانات هذا الجهاز (تبقى نسخة منها في مجلد backups).");
+                    return false;
+                case ShopManager.Handover.Status.SyncIncomplete:
+                    UI.Warn(owner, "المزامنة لم تكتمل بعد: في المجلد المشترك ملف بيانات بلا ملف التسليم.\nانتظر دقيقة حتى يكمل Google Drive ثم أعد المحاولة. لم تُغلق الوردية.");
+                    return false;
+                case ShopManager.Handover.Status.FolderMissing:
+                    UI.Warn(owner, "مجلد المزامنة غير موجود:\n" + cfg.Folder + "\nتأكد أن Google Drive يعمل ثم أعد المحاولة. لم تُغلق الوردية.");
+                    return false;
+                default:
+                    UI.Warn(owner, "تعذّر فحص المجلد المشترك: " + pre.Message + "\nلم تُغلق الوردية.");
+                    return false;
+            }
         }
 
         static bool AskCounted(Form owner, Report r, SyncConfig cfg, out double? counted)

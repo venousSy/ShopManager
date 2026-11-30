@@ -55,7 +55,8 @@ namespace ShopManager
             bool sync = SyncConfig.Load().Enabled;
             AddBtn(panel, sync ? "إغلاق الوردية وتسليم" : "إغلاق الوردية", Color.FromArgb(150, 30, 60), null, Keys.None, () =>
             {
-                if (Shift.Close(this) && sync) { closingAfterHandover = true; Close(); }
+                // يُقرأ عند الضغط لا عند فتح البرنامج: قد يُختار مجلد المزامنة من الإعدادات أثناء التشغيل
+                if (Shift.Close(this) && SyncConfig.Load().Enabled) { closingAfterHandover = true; Close(); }
             });
             // زر تبديل المستخدم في الشريط العلوي (يبقى ظاهراً مهما كان عدد الأزرار)
             var btnSwitch = new Button
@@ -78,7 +79,7 @@ namespace ShopManager
                     HideToTray();
                     return;
                 }
-                if (closingAfterHandover || !sync || !SyncConfig.Load().Handover().LoadState().Holding) return;
+                if (closingAfterHandover || !SyncConfig.Load().Enabled || !SyncConfig.Load().Handover().LoadState().Holding) return;
                 var ans = MessageBox.Show(this, "لم تُسلّم الوردية بعد، فلن يستطيع الجهاز الآخر العمل حتى تسلّمها.\n\nنعم: إغلاق الوردية وتسليم الآن\nلا: إغلاق البرنامج دون تسليم (يتابع هذا الجهاز لاحقاً)",
                     "تسليم الوردية", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1,
                     MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);

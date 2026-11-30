@@ -217,7 +217,11 @@ namespace ShopManager
                 {
                     if (newFolder != "" && !Directory.Exists(newFolder)) { UI.Warn(this, "مجلد المزامنة غير موجود."); return; }
                     cfg.Folder = newFolder; cfg.Machine = newMachine; cfg.Save();
-                    msg += "\nإعدادات المزامنة تُطبَّق عند إعادة تشغيل البرنامج.";
+                    if (newFolder == "") msg += "\nأُوقفت المزامنة. أعد تشغيل البرنامج.";
+                    else if (cfg.Handover().Precheck().Status == ShopManager.Handover.Status.NotInitialized)
+                        msg += "\nالمجلد المشترك فارغ: عند (إغلاق الوردية وتسليم) تُرفع بيانات هذا الجهاز لتصبح النسخة المشتركة.";
+                    else
+                        msg += "\n⚠ في المجلد المشترك بيانات أصلاً: أغلق البرنامج وافتحه الآن ليستلمها، ولا تبع شيئاً قبل ذلك\n(ما يُسجَّل قبل إعادة التشغيل يُستبدل بنسخة المجلد).";
                 }
             }
             if (Math.Abs(newRate - oldRate) > 1e-9)

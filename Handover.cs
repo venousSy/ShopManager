@@ -194,6 +194,30 @@ namespace ShopManager
         }
 
         // ---------------- التسليم ----------------
+        /// <summary>
+        /// فحص قبل إغلاق الوردية، بلا أي كتابة: هل يستطيع هذا الجهاز التسليم الآن؟
+        ///   Ok             : هذا الجهاز هو المستلم، يُسلّم عادياً.
+        ///   NotInitialized : المجلد فارغ (أول تسليم): تُرفع بيانات هذا الجهاز لتصبح النسخة المشتركة.
+        ///   HeldByOther    : جهاز آخر مستلم الآن (Ticket.Holder) — استلم بالقوة أثناء هذه الوردية.
+        ///   Conflict       : لا أحد مستلم، لكن هذا الجهاز لم يستلم أصلاً (أو نسخته قديمة):
+        ///                    غالباً اختير المجلد من الإعدادات دون إعادة تشغيل البرنامج.
+        ///   SyncIncomplete : في المجلد ملف بيانات بلا تذكرة (المزامنة لم تكتمل).
+        /// </summary>
+        public Result Precheck()
+        {
+            try
+            {
+                if (!Directory.Exists(Folder)) return new Result { Status = Status.FolderMissing, Message = Folder };
+                var state = LoadState();
+                Ticket t = ReadTicket();
+                if (t == null) return new Result { Status = File.Exists(CloudDb) ? Status.SyncIncomplete : Status.NotInitialized };
+                if (t.Holder == Machine && t.Version == state.Version) return new Result { Status = Status.Ok, Ticket = t };
+                if (t.Holder != null && t.Holder != Machine) return new Result { Status = Status.HeldByOther, Ticket = t };
+                return new Result { Status = Status.Conflict, Ticket = t };
+            }
+            catch (Exception ex) { return new Result { Status = Status.Failed, Message = ex.Message }; }
+        }
+
         public Result HandOver()
         {
             try
