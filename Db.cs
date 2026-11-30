@@ -497,6 +497,18 @@ namespace ShopManager
                 if (Convert.ToString(r["name"]) == "Marks") hasMarks = true;
             if (!hasMarks) Exec("ALTER TABLE Shifts ADD COLUMN Marks TEXT");
 
+            // الدفتر القديم: كل سطر من صفحة الزبون في الشيت (قبل البدء بالبرنامج) ببيانه وتاريخه ومبلغه.
+            // يدخل في رصيد الزبون وكشف حسابه وفواتير الدين، ولا يدخل في المبيعات ولا الأرباح ولا الصندوق.
+            // Seq = ترتيب السطر في الصفحة (الترتيب الحقيقي؛ بعض تواريخ الشيت تغيّرت عند تعديل السطر لاحقاً).
+            Exec("CREATE TABLE IF NOT EXISTS CustomerLedger(Id INTEGER PRIMARY KEY AUTOINCREMENT, CustomerId INTEGER NOT NULL, Seq INTEGER, Date TEXT, " +
+                 "Note TEXT, Debit REAL DEFAULT 0, Credit REAL DEFAULT 0, Source TEXT)");
+            Exec("CREATE INDEX IF NOT EXISTS ix_custledger_cust ON CustomerLedger(CustomerId, Seq)");
+            // ملاحظة حرة على الزبون (مثل سقف الدين أو "واقف حتى إشعار آخر")
+            bool hasNote = false;
+            foreach (DataRow r in Query("PRAGMA table_info(Customers)").Rows)
+                if (Convert.ToString(r["name"]) == "Note") hasNote = true;
+            if (!hasNote) Exec("ALTER TABLE Customers ADD COLUMN Note TEXT");
+
             // من قام بالعملية: عمود UserId يُملأ تلقائياً بالمستخدم الحالي (Settings.session_user) عند الإضافة.
             // الشرط "NEW.UserId IS NULL" يحفظ المستخدم الأصلي عند إعادة إدراج صف بالتراجع.
             foreach (var t in new[] { "Sales", "SaleReturns", "Payments", "Purchases", "PurchaseReturns", "Expenses", "Shifts" })

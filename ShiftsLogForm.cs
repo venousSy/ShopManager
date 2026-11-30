@@ -166,7 +166,8 @@ namespace ShopManager
             Func<string, long[]> R = t => r.ContainsKey(t) ? r[t] : new long[] { 0, 0 };
             long[] s = R("Sales"), p = R("Payments"), e = R("Expenses"), sr = R("SaleReturns"), pu = R("Purchases"), pr = R("PurchaseReturns");
             string sql =
-                "SELECT 'فاتورة بيع' AS \"النوع\", s.Id AS \"الرقم\", substr(s.Date,1,16) AS \"الوقت\", IFNULL(c.Name,'نقدي') AS \"البيان\", s.Net AS \"المبلغ\", s.Paid AS \"أثرها على الصندوق\", IFNULL(u.Name,'') AS \"المستخدم\", 1 AS K, s.Id AS O " +
+                // "s.Id + 0" لا "s.Id": DataTable.Load يجعل Id الخام مفتاحاً فيدمج دفعةً وفاتورةً لهما الرقم نفسه في سطر واحد
+                "SELECT 'فاتورة بيع' AS \"النوع\", s.Id + 0 AS \"الرقم\", substr(s.Date,1,16) AS \"الوقت\", IFNULL(c.Name,'نقدي') AS \"البيان\", s.Net AS \"المبلغ\", s.Paid AS \"أثرها على الصندوق\", IFNULL(u.Name,'') AS \"المستخدم\", 1 AS K, s.Id + 0 AS O " +
                 "FROM Sales s LEFT JOIN Customers c ON c.Id=s.CustomerId LEFT JOIN Users u ON u.Id=s.UserId WHERE s.Id>@p0 AND s.Id<=@p1 " +
                 "UNION ALL SELECT CASE WHEN py.PartyType='C' THEN 'دفعة من زبون' ELSE 'دفعة لمورد' END, py.Id, substr(py.Date,1,16), " +
                 "IFNULL(CASE WHEN py.PartyType='C' THEN c.Name ELSE sp.Name END,'') || CASE WHEN IFNULL(py.Note,'')<>'' THEN ' — ' || py.Note ELSE '' END, " +

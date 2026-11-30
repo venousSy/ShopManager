@@ -254,26 +254,28 @@ namespace ShopManager
     /// <summary>استعلامات مشتركة لأرصدة الزبائن والموردين (الموردون بعملتين: دولار وليرة). المرتجعات محسوبة.</summary>
     public static class Sql
     {
-        /// <summary>رصيد الزبون = المتبقي من فواتيره − دفعاته − ما خُصم من دينه بالمرتجعات.</summary>
+        /// <summary>رصيد الزبون = الرصيد الافتتاحي + صافي الدفتر القديم + المتبقي من فواتيره − دفعاته − ما خُصم من دينه بالمرتجعات.</summary>
         public static string CustBal(string idExpr)
         {
             return "(IFNULL((SELECT OpeningBalance FROM Customers WHERE Id=" + idExpr + "),0)" +
+                   " + IFNULL((SELECT SUM(IFNULL(Debit,0) - IFNULL(Credit,0)) FROM CustomerLedger WHERE CustomerId=" + idExpr + "),0)" +
                    " + IFNULL((SELECT SUM(Remaining) FROM Sales WHERE CustomerId=" + idExpr + "),0)" +
                    " - IFNULL((SELECT SUM(Amount) FROM Payments WHERE PartyType='C' AND PartyId=" + idExpr + "),0)" +
                    " - IFNULL((SELECT SUM(DebtReduction) FROM SaleReturns WHERE CustomerId=" + idExpr + "),0))";
         }
 
-        /// <summary>تاريخ آخر حركة للزبون (فاتورة أو دفعة أو مرتجع).</summary>
+        /// <summary>تاريخ آخر حركة للزبون (فاتورة أو دفعة أو مرتجع أو سطر من الدفتر القديم).</summary>
         public static string CustLast(string idExpr)
         {
             return "MAX(IFNULL((SELECT MAX(substr(Date,1,10)) FROM Sales WHERE CustomerId=" + idExpr + "),'')," +
+                   "IFNULL((SELECT MAX(substr(IFNULL(Date,''),1,10)) FROM CustomerLedger WHERE CustomerId=" + idExpr + "),'')," +
                    "IFNULL((SELECT MAX(substr(Date,1,10)) FROM Payments WHERE PartyType='C' AND PartyId=" + idExpr + "),'')," +
                    "IFNULL((SELECT MAX(substr(Date,1,10)) FROM SaleReturns WHERE CustomerId=" + idExpr + "),'')," +
                    "IFNULL((SELECT IFNULL(OpeningDate,'') FROM Customers WHERE Id=" + idExpr + "),''))";
         }
 
         const string CustomerBase =
-            "SELECT c.Id AS Id, c.Name AS Name, IFNULL(c.Phone,'') AS Phone, IFNULL(c.Frozen,0) AS Frozen, " +
+            "SELECT c.Id AS Id, c.Name AS Name, IFNULL(c.Phone,'') AS Phone, IFNULL(c.Note,'') AS Note, IFNULL(c.Frozen,0) AS Frozen, " +
             "{BAL} AS Bal, {LAST} AS LastDate FROM Customers c";
 
         public static string CustomerBaseSql()
@@ -288,7 +290,7 @@ namespace ShopManager
             string lim = Db.DebtLimit.ToString(System.Globalization.CultureInfo.InvariantCulture);
             return "SELECT Id, Name AS \"الاسم\", Phone AS \"الهاتف\", Bal AS \"الرصيد (ل.س)\", LastDate AS \"آخر حركة\", " +
                    "CASE WHEN Frozen=1 THEN 'مجمد' ELSE '' END AS \"الحالة\", " +
-                   "CASE WHEN Bal>" + lim + " THEN '⚠ فوق الحد' ELSE '' END AS \"تنبيه\" " +
+                   "CASE WHEN Bal>" + lim + " THEN '⚠ فوق الحد' ELSE '' END AS \"تنبيه\", Note AS \"ملاحظة\" " +
                    "FROM (" + CustomerBaseSql() + ")" + where + " ORDER BY " + order;
         }
 

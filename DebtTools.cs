@@ -7,7 +7,8 @@ using System.Windows.Forms;
 namespace ShopManager
 {
     /// <summary>الفواتير التي بقي منها مبلغ على الزبون (الدين) مع رابط لفتح كل فاتورة وطباعتها.
-    /// الدفعات والمرتجعات تُوزَّع على أقدم فاتورة أولاً.</summary>
+    /// الدفعات والمرتجعات وواصلات الدفتر القديم تُوزَّع على الأقدم أولاً: الرصيد الافتتاحي، ثم أسطر الدفتر القديم
+    /// بترتيبها في الشيت، ثم الفواتير بتاريخها. سطر الدفتر رقمه 0 (لا فاتورة له).</summary>
     public class DebtInvoicesForm : Form
     {
         readonly DataGridView grid = new DataGridView();
@@ -32,45 +33,42 @@ namespace ShopManager
                 "SELECT Id, substr(Date,1,16) AS d, substr(Date,1,10) AS day, Net, Paid, Remaining FROM Sales " +
                 "WHERE CustomerId=@p0 AND Remaining>0 ORDER BY Date, Id", customerId);
             double pool = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE PartyType='C' AND PartyId=@p0", customerId))
-                        + Db.D(Db.Scalar("SELECT IFNULL(SUM(DebtReduction),0) FROM SaleReturns WHERE CustomerId=@p0", customerId));
+                        + Db.D(Db.Scalar("SELECT IFNULL(SUM(DebtReduction),0) FROM SaleReturns WHERE CustomerId=@p0", customerId))
+                        + Db.D(Db.Scalar("SELECT IFNULL(SUM(Credit),0) FROM CustomerLedger WHERE CustomerId=@p0", customerId));
 
             double opening = Db.D(Db.Scalar("SELECT IFNULL(OpeningBalance,0) FROM Customers WHERE Id=@p0", customerId));
             string openDate = Convert.ToString(Db.Scalar("SELECT IFNULL(OpeningDate,'') FROM Customers WHERE Id=@p0", customerId));
+            DataTable led = Db.Query(
+                "SELECT substr(IFNULL(Date,''),1,16) AS d, substr(IFNULL(Date,''),1,10) AS day, IFNULL(Note,'') AS Note, Debit FROM CustomerLedger " +
+                "WHERE CustomerId=@p0 AND IFNULL(Debit,0)>0 ORDER BY Seq, Id", customerId);
 
             var t = new DataTable();
             t.Columns.Add("رقم الفاتورة", typeof(long));
             t.Columns.Add("التاريخ", typeof(string));
+            t.Columns.Add("البيان", typeof(string));
             t.Columns.Add("صافي الفاتورة", typeof(double));
             t.Columns.Add("المدفوع عند البيع", typeof(double));
             t.Columns.Add("المتبقي الأصلي", typeof(double));
             t.Columns.Add("المتبقي الآن", typeof(double));
             t.Columns.Add("عمر الدين (يوم)", typeof(int));
             double total = 0;
-            if (opening > 0)
+            // يأخذ من مجموع الدفعات بقدر المبلغ، ويضيف سطراً إن بقي منه شيء
+            Action<long, string, string, string, double, double, double> take = (id, shown, day, desc, net, paid, rem) =>
             {
-                double take0 = Math.Min(pool, opening);
-                pool -= take0;
-                double now0 = opening - take0;
-                if (now0 > 0.0001)
-                {
-                    DateTime d0;
-                    int days0 = DateTime.TryParse(openDate, out d0) ? (int)(DateTime.Today - d0).TotalDays : 0;
-                    t.Rows.Add(0L, "رصيد سابق مستورد " + openDate, opening, 0.0, opening, now0, days0);
-                    total += now0;
-                }
-            }
-            foreach (DataRow r in inv.Rows)
-            {
-                double rem = Db.D(r["Remaining"]);
-                double take = Math.Min(pool, rem);
-                pool -= take;
-                double now = rem - take;
-                if (now <= 0.0001) continue;
+                double tk = Math.Min(pool, rem);
+                pool -= tk;
+                double now = rem - tk;
+                if (now <= 0.0001) return;
                 DateTime dt;
-                int days = DateTime.TryParse(Convert.ToString(r["day"]), out dt) ? (int)(DateTime.Today - dt).TotalDays : 0;
-                t.Rows.Add(Convert.ToInt64(r["Id"]), Convert.ToString(r["d"]), Db.D(r["Net"]), Db.D(r["Paid"]), rem, now, days);
+                int days = DateTime.TryParse(day, out dt) ? (int)(DateTime.Today - dt).TotalDays : 0;
+                t.Rows.Add(id, shown, desc, net, paid, rem, now, days);
                 total += now;
-            }
+            };
+            if (opening > 0) take(0L, openDate, openDate, "رصيد سابق مستورد", opening, 0.0, opening);
+            foreach (DataRow r in led.Rows)
+                take(0L, Convert.ToString(r["d"]), Convert.ToString(r["day"]), "دفتر قديم: " + Convert.ToString(r["Note"]), Db.D(r["Debit"]), 0.0, Db.D(r["Debit"]));
+            foreach (DataRow r in inv.Rows)
+                take(Convert.ToInt64(r["Id"]), Convert.ToString(r["d"]), Convert.ToString(r["day"]), "فاتورة بيع", Db.D(r["Net"]), Db.D(r["Paid"]), Db.D(r["Remaining"]));
             grid.DataSource = t;
             foreach (DataGridViewColumn c in grid.Columns)
                 if (c.ValueType == typeof(double)) { c.DefaultCellStyle.Format = "N0"; c.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter; }
@@ -105,7 +103,7 @@ namespace ShopManager
         {
             int id;
             if (!CurrentId(out id)) return;
-            if (id == 0) { UI.Info(this, "هذا رصيد سابق مستورد من دفترك القديم ولا توجد له فاتورة."); return; }
+            if (id == 0) { UI.Info(this, "هذا دين من دفترك القديم (قبل البدء بالبرنامج) ولا توجد له فاتورة."); return; }
             string head = "فاتورة بيع رقم " + id + "   |   المتبقي الآن: " + Db.D(grid.CurrentRow.Cells["المتبقي الآن"].Value).ToString("N0") + " ل.س";
             new InvoiceDetailsForm(true, id, head).Show();
         }

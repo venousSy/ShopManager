@@ -87,7 +87,8 @@ namespace ShopManager
             supUsd -= retDebtUsd;
             supSyp -= retDebtSyp;
             double cash = openCash + salesPaid + payC - purPaid - payS - expAll - retCashC + retCashS;
-            double openingDebts = Db.D(Db.Scalar("SELECT IFNULL(SUM(OpeningBalance),0) FROM Customers"));
+            // الديون المستوردة = الأرصدة الافتتاحية + صافي الدفتر القديم (أسطر الشيت)
+            double openingDebts = Db.D(Db.Scalar("SELECT IFNULL((SELECT SUM(OpeningBalance) FROM Customers),0) + IFNULL((SELECT SUM(IFNULL(Debit,0) - IFNULL(Credit,0)) FROM CustomerLedger),0)"));
             double custDebt = salesRem - payC - retDebtC + openingDebts;
             double supDebt = supUsd * rate + supSyp;
             double capital = stockValue + cash + custDebt - supDebt;

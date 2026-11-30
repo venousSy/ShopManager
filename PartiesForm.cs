@@ -54,7 +54,6 @@ namespace ShopManager
             bar.Controls.Add(Btn(cust ? "تسجيل دفعة من الزبون" : "تسجيل دفعة للمورد", (a, b) => Pay()));
             bar.Controls.Add(Btn("كشف حساب", (a, b) => Statement()));
             if (cust) bar.Controls.Add(Btn("فواتير الدين", (a, b) => DebtInvoices()));
-            if (cust) bar.Controls.Add(Btn("استيراد زبائن وديون (CSV)", (a, b) => ImportCustomers()));
             bar.Controls.Add(UndoStack.MakeButton(DoUndo));
             KeyDown += (a, b) => { if (b.Control && b.KeyCode == Keys.Z && !(ActiveControl is TextBox)) { b.Handled = true; DoUndo(); } };
 
@@ -148,11 +147,12 @@ namespace ShopManager
 
         void AddOrEdit(bool edit)
         {
-            int id = 0; string oldName = ""; string oldPhone = "";
+            int id = 0; string oldName = ""; string oldPhone = ""; string oldNote = "";
             if (edit)
             {
                 if (!Current(out id, out oldName)) return;
                 oldPhone = Convert.ToString(grid.CurrentRow.Cells["الهاتف"].Value);
+                if (cust && grid.Columns["ملاحظة"] != null) oldNote = Convert.ToString(grid.CurrentRow.Cells["ملاحظة"].Value);
             }
             string name = Prompt.Ask(edit ? "تعديل" : "إضافة", "الاسم:", oldName);
             if (name == null) return;
@@ -160,10 +160,19 @@ namespace ShopManager
             if (name == "") { UI.Warn(this, "الاسم مطلوب."); return; }
             string phone = Prompt.Ask(edit ? "تعديل" : "إضافة", "الهاتف (اختياري):", oldPhone);
             if (phone == null) phone = oldPhone;
+            // ملاحظة الزبون: سقف الدين أو حالته ("واقف حتى إشعار آخر")... تظهر في صفحة الزبائن والديون
+            string note = oldNote;
+            if (cust)
+            {
+                note = Prompt.Ask(edit ? "تعديل" : "إضافة", "ملاحظة (اختياري، مثل سقف الدين):", oldNote);
+                if (note == null) note = oldNote;
+            }
             try
             {
                 var ch = Db.TableChange.Begin(table);
-                if (edit) Db.Exec("UPDATE " + table + " SET Name=@p0, Phone=@p1 WHERE Id=@p2", name, phone.Trim(), id);
+                if (cust && edit) Db.Exec("UPDATE Customers SET Name=@p0, Phone=@p1, Note=@p2 WHERE Id=@p3", name, phone.Trim(), note.Trim(), id);
+                else if (cust) Db.Exec("INSERT INTO Customers(Name,Phone,Note) VALUES(@p0,@p1,@p2)", name, phone.Trim(), note.Trim());
+                else if (edit) Db.Exec("UPDATE " + table + " SET Name=@p0, Phone=@p1 WHERE Id=@p2", name, phone.Trim(), id);
                 else Db.Exec("INSERT INTO " + table + "(Name,Phone) VALUES(@p0,@p1)", name, phone.Trim());
                 undo.Push(edit ? "تعديل " + oldName : "إضافة " + name, ch.End());
                 Reload();
@@ -181,7 +190,8 @@ namespace ShopManager
             // الحركات تشمل الفواتير والدفعات والمرتجعات، وللزبون أيضاً الرصيد السابق المستورد
             long moves = cust
                 ? Convert.ToInt64(Db.Scalar("SELECT (SELECT COUNT(*) FROM Sales WHERE CustomerId=@p0) + (SELECT COUNT(*) FROM Payments WHERE PartyType='C' AND PartyId=@p0)" +
-                                            " + (SELECT COUNT(*) FROM SaleReturns WHERE CustomerId=@p0) + (SELECT COUNT(*) FROM Customers WHERE Id=@p0 AND IFNULL(OpeningBalance,0)<>0)", id))
+                                            " + (SELECT COUNT(*) FROM SaleReturns WHERE CustomerId=@p0) + (SELECT COUNT(*) FROM Customers WHERE Id=@p0 AND IFNULL(OpeningBalance,0)<>0)" +
+                                            " + (SELECT COUNT(*) FROM CustomerLedger WHERE CustomerId=@p0)", id))
                 : Convert.ToInt64(Db.Scalar("SELECT (SELECT COUNT(*) FROM Purchases WHERE SupplierId=@p0) + (SELECT COUNT(*) FROM Payments WHERE PartyType='S' AND PartyId=@p0)" +
                                             " + (SELECT COUNT(*) FROM PurchaseReturns WHERE SupplierId=@p0)", id));
             if (moves > 0) { UI.Warn(this, "لا يمكن حذف \"" + name + "\" لأن له حركات أو رصيداً مسجّلاً. يمكنك تعديل اسمه بدل حذفه."); return; }
@@ -206,64 +216,8 @@ namespace ShopManager
             }
         }
 
-        void ImportCustomers()
-        {
-            using (var dlg = new OpenFileDialog())
-            {
-                dlg.Filter = "CSV|*.csv";
-                dlg.Title = "اختر ملف الزبائن وديونهم";
-                string guess = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "customers_import.csv");
-                if (File.Exists(guess)) { dlg.InitialDirectory = AppDomain.CurrentDomain.BaseDirectory; dlg.FileName = "customers_import.csv"; }
-                if (dlg.ShowDialog(this) != DialogResult.OK) return;
-                if (!UI.Confirm(this, "استيراد الزبائن وأرصدتهم من الملف؟\nالأسماء الجديدة تُضاف، والموجودة يُحدَّث رصيدها الافتتاحي. (يمكنك التراجع بعده)")) return;
-
-                string[] lines = File.ReadAllLines(dlg.FileName, Encoding.UTF8);
-                var ch = Db.TableChange.Begin("Customers");
-                string today = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                int added = 0, updated = 0, failed = 0;
-                double totalDebt = 0;
-                using (var c = Db.Open())
-                using (var tx = c.BeginTransaction())
-                {
-                    for (int i = 1; i < lines.Length; i++)
-                    {
-                        if (string.IsNullOrWhiteSpace(lines[i])) continue;
-                        string[] f = Csv.ParseLine(lines[i]);
-                        string name = f.Length > 0 ? f[0].Trim() : "";
-                        if (name == "") continue;
-                        try
-                        {
-                            string phone = f.Length > 1 ? f[1].Trim() : "";
-                            double bal = f.Length > 2 ? Db.Num(f[2]) : 0;
-                            string date = f.Length > 3 && f[3].Trim() != "" ? f[3].Trim() : today;
-                            var id = Db.ScalarTx(c, tx, "SELECT Id FROM Customers WHERE Name=@p0", name);
-                            if (id != null && !(id is DBNull))
-                            {
-                                Db.ExecTx(c, tx, "UPDATE Customers SET Phone=CASE WHEN @p1<>'' THEN @p1 ELSE Phone END, OpeningBalance=@p2, OpeningDate=@p3, Frozen=0, FrozenDate=NULL WHERE Id=@p0",
-                                    Convert.ToInt32(id), phone, bal, date);
-                                updated++;
-                            }
-                            else
-                            {
-                                Db.ExecTx(c, tx, "INSERT INTO Customers(Name,Phone,OpeningBalance,OpeningDate) VALUES(@p0,@p1,@p2,@p3)", name, phone, bal, date);
-                                added++;
-                            }
-                            if (bal > 0) totalDebt += bal;
-                        }
-                        catch { failed++; }
-                    }
-                    tx.Commit();
-                }
-                DataTable frozen = Db.FreezeStaleDebts();
-                undo.Push("استيراد الزبائن", ch.End());   // بعد التجميد ليُلغى معه
-                double frozenSum = 0;
-                foreach (DataRow r in frozen.Rows) frozenSum += Db.D(r["Bal"]);
-                Reload();
-                UI.Info(this, "تم الاستيراد.\nزبائن جدد: " + added + "\nزبائن محدّثة أرصدتهم: " + updated + (failed > 0 ? "\nسطور فشلت: " + failed : "") +
-                              "\nإجمالي الديون المستوردة: " + totalDebt.ToString("N0") + " ل.س" +
-                              (frozen.Rows.Count > 0 ? "\n\nنُقل " + frozen.Rows.Count + " دين قديم (بلا حركة منذ أكثر من " + Db.FreezeDays + " يوماً) إلى الديون المجمّدة، بمجموع " + frozenSum.ToString("N0") + " ل.س." : ""));
-            }
-        }
+        // زر "استيراد زبائن وديون (CSV)" أُزيل: كان يكتب الرصيد الافتتاحي، وبعد نقل الشيت كاملاً إلى الدفتر القديم
+        // (CustomerLedger) صار تشغيله يحسب الدين مرتين.
 
         void DebtInvoices()
         {
@@ -306,7 +260,8 @@ namespace ShopManager
                 if (invId <= 0)
                 {
                     string desc = Convert.ToString(grid.Rows[b.RowIndex].Cells[2].Value);
-                    if (cust && desc.StartsWith("رصيد سابق")) UI.Info(this, "هذا رصيد سابق مستورد من دفترك القديم ولا توجد له فاتورة.");
+                    if (cust && invId < 0) UI.Info(this, "هذا سطر من الدفتر القديم (صفحة الزبون في الشيت قبل البدء بالبرنامج) ولا توجد له فاتورة.");
+                    else if (cust && desc.StartsWith("رصيد سابق")) UI.Info(this, "هذا رصيد سابق مستورد من دفترك القديم ولا توجد له فاتورة.");
                     return;
                 }
                 string h = (cust ? "فاتورة بيع رقم " : "فاتورة مشتريات رقم ") + invId;
@@ -330,17 +285,22 @@ namespace ShopManager
         /// <summary>
         /// للزبون: الفاتورة المدفوعة نقداً بالكامل (المدفوع = الصافي) لا تغيّر الرصيد، فتُخفى ما لم يُختر
         /// "إظهار الفواتير النقدية"، حتى لا يمتلئ كشف الدين بما لا يخصّه. الرصيد نفسه لا يتغيّر.
+        /// الترتيب: الرصيد الافتتاحي ثم أسطر الدفتر القديم بترتيبها في الشيت (g=0)، ثم حركات البرنامج بالتاريخ (g=1).
+        /// أسطر الدفتر رقمها -1 (لا فاتورة لها).
+        /// "Id + 0" لا "Id": DataTable.Load يجعل عمود Id الخام مفتاحاً أساسياً فيدمج الأسطر ذات الرقم نفسه
+        /// (كل الدفعات رقمها 0، وكل أسطر الدفتر -1) فلا يبقى منها إلا آخرها.
         /// </summary>
         void Fill()
         {
             bool cust = type == "C";
             string cashFilter = cust && !chkCash.Checked ? "AND ABS(IFNULL(Net,0) - IFNULL(Paid,0)) > 0.0001 " : "";
             string sql = cust
-                ? "SELECT Date AS d, 'فاتورة بيع رقم ' || Id AS t, 'SYP' AS cur, Net AS debit, Paid AS credit, Id AS inv FROM Sales WHERE CustomerId=@p0 " + cashFilter +
-                  "UNION ALL SELECT Date, 'دفعة ' || IFNULL(Note,''), 'SYP', 0, Amount, 0 FROM Payments WHERE PartyType='C' AND PartyId=@p0 " +
-                  "UNION ALL SELECT Date, 'مرتجع من فاتورة رقم ' || SaleId, 'SYP', 0, DebtReduction, SaleId FROM SaleReturns WHERE CustomerId=@p0 AND DebtReduction>0 " +
-                  "UNION ALL SELECT IFNULL(OpeningDate,''), 'رصيد سابق (مستورد من الدفتر القديم)', 'SYP', OpeningBalance, 0, 0 FROM Customers WHERE Id=@p0 AND IFNULL(OpeningBalance,0)<>0 ORDER BY d"
-                : "SELECT Date AS d, 'فاتورة مشتريات ' || IFNULL(InvoiceNo,'') AS t, IFNULL(Currency,'SYP') AS cur, Net AS debit, Paid AS credit, Id AS inv FROM Purchases WHERE SupplierId=@p0 " +
+                ? "SELECT Date AS d, 'فاتورة بيع رقم ' || Id AS t, 'SYP' AS cur, Net AS debit, Paid AS credit, Id + 0 AS inv, 1 AS g, 0 AS s FROM Sales WHERE CustomerId=@p0 " + cashFilter +
+                  "UNION ALL SELECT Date, 'دفعة ' || IFNULL(Note,''), 'SYP', 0, Amount, 0, 1, 0 FROM Payments WHERE PartyType='C' AND PartyId=@p0 " +
+                  "UNION ALL SELECT Date, 'مرتجع من فاتورة رقم ' || SaleId, 'SYP', 0, DebtReduction, SaleId, 1, 0 FROM SaleReturns WHERE CustomerId=@p0 AND DebtReduction>0 " +
+                  "UNION ALL SELECT IFNULL(OpeningDate,''), 'رصيد سابق (مستورد من الدفتر القديم)', 'SYP', OpeningBalance, 0, 0, 0, -1 FROM Customers WHERE Id=@p0 AND IFNULL(OpeningBalance,0)<>0 " +
+                  "UNION ALL SELECT IFNULL(Date,''), IFNULL(Note,''), 'SYP', IFNULL(Debit,0), IFNULL(Credit,0), -1, 0, Seq FROM CustomerLedger WHERE CustomerId=@p0 ORDER BY g, s, d"
+                : "SELECT Date AS d, 'فاتورة مشتريات ' || IFNULL(InvoiceNo,'') AS t, IFNULL(Currency,'SYP') AS cur, Net AS debit, Paid AS credit, Id + 0 AS inv FROM Purchases WHERE SupplierId=@p0 " +
                   "UNION ALL SELECT Date, 'دفعة ' || IFNULL(Note,''), IFNULL(Currency,'SYP'), 0, Amount, 0 FROM Payments WHERE PartyType='S' AND PartyId=@p0 " +
                   "UNION ALL SELECT Date, 'مرتجع من فاتورة مشتريات رقم ' || PurchaseId, IFNULL(Currency,'SYP'), 0, DebtReduction, PurchaseId FROM PurchaseReturns WHERE SupplierId=@p0 AND DebtReduction>0 ORDER BY d";
             DataTable src = Db.Query(sql, id);
