@@ -103,6 +103,12 @@ namespace ShopManager
             RefreshHeader();
             Shown += (a, b) => CheckStaleDebts();
             SetupTray();
+
+            // كشف أرصدة الزبائن اليومي (الساعة 11 بتوقيت البرنامج افتراضياً). يعمل والبرنامج مخفي قرب الساعة أيضاً.
+            var dailyTimer = new System.Windows.Forms.Timer { Interval = 30000 };
+            dailyTimer.Tick += (a, b) => { try { DailyBalances.Tick(); } catch { } };
+            Shown += (a, b) => { dailyTimer.Start(); try { DailyBalances.Tick(); } catch { } };
+            FormClosed += (a, b) => dailyTimer.Dispose();
         }
 
         // ---------------- الماسح والخلفية ----------------

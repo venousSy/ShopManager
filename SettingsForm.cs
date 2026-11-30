@@ -20,6 +20,8 @@ namespace ShopManager
         readonly CheckBox chkStockWarn = new CheckBox { Text = "نبّهني عند البيع بكمية أكبر من المخزون (أطفئه قبل الجرد)", AutoSize = true };
         readonly CheckBox chkBackground = new CheckBox { Text = "شغّل البرنامج مع ويندوز، وزر الإغلاق يخفيه قرب الساعة (هذا الجهاز فقط)", AutoSize = true };
         readonly Label lblScanner = new Label { AutoSize = true };
+        readonly CheckBox chkDailyBal = new CheckBox { Text = "اطبع يومياً الساعة", AutoSize = true, Margin = new Padding(0, 6, 4, 0) };
+        readonly TextBox txtDailyBal = new TextBox { Width = 60 };
         const string DefaultPrinterLabel = "(الطابعة الافتراضية في ويندوز)";
         readonly TextBox txtSyncFolder = new TextBox();
         readonly TextBox txtMachine = new TextBox();
@@ -54,6 +56,14 @@ namespace ShopManager
             Row(tl, "طابعة الإيصالات", cmbPrinter);
             Row(tl, "طباعة فورية", chkAutoPrint);
             Row(tl, "تنبيه المخزون", chkStockWarn);
+            var dailyRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+            var btnDailyPreview = new Button { Text = "معاينة", AutoSize = true };
+            btnDailyPreview.Click += (a, b) => DailyBalances.Print(true);
+            dailyRow.Controls.Add(chkDailyBal);
+            dailyRow.Controls.Add(txtDailyBal);
+            dailyRow.Controls.Add(new Label { Text = "(توقيت دمشق)", AutoSize = false, Width = 90, Height = 24, Margin = new Padding(4, 8, 4, 0) });
+            dailyRow.Controls.Add(btnDailyPreview);
+            Row(tl, "كشف أرصدة الزبائن (الاسم والرصيد وآخر حركة)", dailyRow);
 
             // المزامنة: إعدادات هذا الجهاز فقط (ملف sync_config.json بجانب البرنامج)
             var syncRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Margin = new Padding(0) };
@@ -149,6 +159,8 @@ namespace ShopManager
             cmbPrinter.SelectedIndex = pi;
             chkAutoPrint.Checked = InvoicePrinter.AutoPrint;
             chkStockWarn.Checked = Db.Get("stock_warning", "1") == "1";
+            chkDailyBal.Checked = DailyBalances.Enabled;
+            txtDailyBal.Text = DailyBalances.TimeText;
             var cfg = SyncConfig.Load();
             txtSyncFolder.Text = cfg.Folder;
             txtMachine.Text = cfg.Machine;
@@ -167,6 +179,8 @@ namespace ShopManager
             double newRate = Db.Num(txtRate.Text);
             if (newRate <= 0) { UI.Warn(this, "سعر الصرف غير صحيح."); return; }
             double oldRate = Db.Rate;
+            TimeSpan dailyAt;
+            if (!DailyBalances.TryParseTime(txtDailyBal.Text, out dailyAt)) { UI.Warn(this, "ساعة طباعة أرصدة الزبائن غير صحيحة. اكتبها مثل 11:00 أو 23:30."); return; }
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             var chSettings = Db.TableChange.Begin("Settings");
             var chProducts = Db.TableChange.Begin("Products");
@@ -183,6 +197,8 @@ namespace ShopManager
             Db.Set("receipt_printer", printer == DefaultPrinterLabel ? "" : printer);
             Db.Set("auto_print", chkAutoPrint.Checked ? "1" : "0");
             Db.Set("stock_warning", chkStockWarn.Checked ? "1" : "0");
+            DailyBalances.Enabled = chkDailyBal.Checked;
+            DailyBalances.TimeText = new DateTime(dailyAt.Ticks).ToString("HH:mm", inv);
 
             string msg = "تم الحفظ.";
             if (chkBackground.Checked != BackgroundMode.Enabled)

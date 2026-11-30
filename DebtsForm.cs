@@ -63,6 +63,12 @@ namespace ShopManager
             var bx = new Button { Text = "تصدير إلى إكسل", AutoSize = true, Margin = new Padding(6, 8, 4, 0), BackColor = Color.FromArgb(214, 238, 214) };
             bx.Click += (a, b) => ExportExcel();
             bar.Controls.Add(bx);
+            if (kind == 0)
+            {
+                var bp = new Button { Text = "طباعة أرصدة الزبائن (إيصال)", AutoSize = true, Margin = new Padding(6, 8, 4, 0) };
+                bp.Click += (a, b) => DailyBalances.Print(false);
+                bar.Controls.Add(bp);
+            }
             // حذف دفعة مسجّلة (بالتراجع) يحتاج صلاحية "تعديل وإلغاء الفواتير والتراجع عنها"
             if (Session.Can(Perm.EditInvoices)) bar.Controls.Add(UndoStack.MakeButton(DoUndo));
             lbl.AutoSize = true;
