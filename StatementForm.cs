@@ -504,20 +504,54 @@ namespace ShopManager
             StatementPrinter.Print(this, name, rows, finalSyp, preview);
         }
 
+        /// <summary>
+        /// أصناف كل فواتير هذا الزبون، مفتاحها رقم الفاتورة، بصيغة سطر الكشف: "الاسم × الكمية" والمجموع.
+        /// الهدية: "هدية" بدل المبلغ. الخصم سطر أخير بالسالب، كي يساوي مجموع الأسطر قيمة الفاتورة.
+        /// </summary>
+        Dictionary<long, List<string[]>> SaleItems()
+        {
+            var map = new Dictionary<long, List<string[]>>();
+            foreach (DataRow r in Db.Query(
+                "SELECT si.SaleId + 0 AS sid, si.Name, si.Qty, si.UnitPrice, IFNULL(si.Gift,0) AS Gift FROM SaleItems si " +
+                "JOIN Sales s ON s.Id = si.SaleId WHERE s.CustomerId=@p0 ORDER BY si.SaleId, si.Id", id).Rows)
+            {
+                long sid = Convert.ToInt64(r["sid"]);
+                List<string[]> list;
+                if (!map.TryGetValue(sid, out list)) map[sid] = list = new List<string[]>();
+                double q = Db.D(r["Qty"]), p = Db.D(r["UnitPrice"]);
+                string n = Convert.ToString(r["Name"]);
+                bool gift = Db.D(r["Gift"]) == 1;
+                if (gift && n.EndsWith(" (هدية)")) n = n.Substring(0, n.Length - " (هدية)".Length);
+                if (Math.Abs(q - 1) > 0.0001) n += " × " + q.ToString("0.##");
+                list.Add(new[] { n, gift ? "هدية" : (q * p).ToString("N0") });
+            }
+            foreach (DataRow r in Db.Query("SELECT Id + 0 AS sid, Discount FROM Sales WHERE CustomerId=@p0 AND IFNULL(Discount,0) > 0", id).Rows)
+            {
+                List<string[]> list;
+                if (map.TryGetValue(Convert.ToInt64(r["sid"]), out list))
+                    list.Add(new[] { "خصم", "-" + Db.D(r["Discount"]).ToString("N0") });
+            }
+            return map;
+        }
+
         internal List<WhatsApp.StmtRow> ImageRows()
         {
+            var items = SaleItems();
             var rows = new List<WhatsApp.StmtRow>();
             foreach (DataRow r in ((DataTable)grid.DataSource).Rows)
             {
                 string k = Convert.ToString(r[CKey]);
                 bool fold = IsFoldKey(k);
                 if (r[CBalSyp] is DBNull || (k == AutoKey && autoExpanded)) continue;
-                rows.Add(new WhatsApp.StmtRow
+                var row = new WhatsApp.StmtRow
                 {
                     Date = Convert.ToString(r[CDate]),
                     Text = fold ? Convert.ToString(r[CImg]) : Convert.ToString(r[CText]),
                     Debit = Db.D(r[CDebit]), Credit = Db.D(r[CPaid]), Balance = Db.D(r[CBalSyp]), Fold = fold
-                });
+                };
+                List<string[]> its;
+                if (k.StartsWith("S") && items.TryGetValue(Convert.ToInt64(r[CNum]), out its)) row.Items = its;
+                rows.Add(row);
             }
             return rows;
         }

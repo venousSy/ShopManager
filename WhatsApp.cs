@@ -18,7 +18,12 @@ namespace ShopManager
     /// </summary>
     public static class WhatsApp
     {
-        public sealed class StmtRow { public string Date = "", Text = ""; public double Debit, Credit, Balance; public bool Fold; }
+        public sealed class StmtRow
+        {
+            public string Date = "", Text = ""; public double Debit, Credit, Balance; public bool Fold;
+            /// <summary>تفاصيل فاتورة البيع تحت سطرها: [0] البيان ("شيبس × 2")، [1] المبلغ ("3,000" أو "هدية" أو "-500" للخصم).</summary>
+            public List<string[]> Items = new List<string[]>();
+        }
 
         /// <summary>حدّ أسطر صورة الكشف: إن زادت تُرسل آخرها مسبوقة بسطر "رصيد منقول".</summary>
         public const int MaxStatementRows = 60;
@@ -172,6 +177,9 @@ namespace ShopManager
             using (var foldBg = new SolidBrush(Color.FromArgb(221, 235, 250)))
             using (var altBg = new SolidBrush(Color.FromArgb(248, 248, 248)))
             using (var dark = new SolidBrush(Color.FromArgb(40, 40, 40)))
+            using (var fSub = new Font(F, 13, GraphicsUnit.Pixel))
+            using (var subBrush = new SolidBrush(Color.FromArgb(70, 70, 70)))
+            using (var subBg = new SolidBrush(Color.FromArgb(252, 250, 240)))
             {
                 float y = 18;
                 Func<string, Font, float, float> hText = (s, f, w) => g.MeasureString(s, f, (int)Math.Max(1, w), rtl).Height;
@@ -249,6 +257,28 @@ namespace ShopManager
                     }
                     cellsBorder();
                     y += rowH;
+
+                    // أصناف الفاتورة تحت سطرها: الاسم في البيان ومبلغه في "عليه"، بخط أصغر ولون رمادي، بلا حدود بينها
+                    if (r.Items.Count == 0) continue;
+                    float subW = wText - 14, block = 4;
+                    foreach (var it in r.Items) block += hText("- " + it[0], fSub, subW) + 4;
+                    rowY = y; rowH = block;
+                    cellsBg(subBg);
+                    cellsBorder();
+                    float iy = y + 2;
+                    foreach (var it in r.Items)
+                    {
+                        string s = "- " + it[0];
+                        float ih = hText(s, fSub, subW) + 4;
+                        if (draw)
+                        {
+                            RectangleF c1 = col(1), c2 = col(2);
+                            g.DrawString(s, fSub, subBrush, new RectangleF(c1.X + 5, iy, subW, ih), rtl);
+                            g.DrawString(it[1], fSub, subBrush, new RectangleF(c2.X, iy, c2.Width, ih), ctr);
+                        }
+                        iy += ih;
+                    }
+                    y += block;
                 }
                 if (rows.Count == 0)
                 {

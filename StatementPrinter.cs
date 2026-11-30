@@ -82,6 +82,7 @@ namespace ShopManager
             using (var fNum = new Font(F, 8, FontStyle.Bold))
             using (var fNumSmall = new Font(F, 6.5f, FontStyle.Bold))
             using (var fDate = new Font(F, 7))
+            using (var fSub = new Font(F, 7.5f))
             using (var fTotal = new Font(F, 10, FontStyle.Bold))
             using (var fBig = new Font(F, 15, FontStyle.Bold))
             using (var ctr = new StringFormat { Alignment = StringAlignment.Center })
@@ -140,6 +141,14 @@ namespace ShopManager
                     string day = r.Date.Length >= 10 ? r.Date.Substring(0, 10) : r.Date;
                     if (day != "" && !r.Fold) y += text(day, fDate, numRight, xText, cText - 2);
                     y = Math.Max(y, top + hn) + 1;
+                    // أصناف الفاتورة: الاسم في عمود البيان (مزاح قليلاً)، ومبلغه في عمود "عليه"
+                    foreach (var it in r.Items)
+                    {
+                        float ih = text("- " + it[0], fSub, right, xText, cText - 8);
+                        text(it[1], fSub, num, xDebit, cNum);
+                        y += ih;
+                    }
+                    if (r.Items.Count > 0) y += 2;
                     if (i < rows.Count - 1) rule(thin, 1.5f);
                 }
                 rule(solid, 3);
