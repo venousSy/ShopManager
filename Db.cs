@@ -489,10 +489,16 @@ namespace ShopManager
                  "OR IFNULL(CostCurrency,'') LIKE '%دولار%' THEN 'USD' ELSE 'SYP' END WHERE IFNULL(CostCurrency,'') NOT IN ('USD','SYP')");
 
             // بند هدية في فاتورة المبيع: سعره 0 ويُطبع "هدية"، وكلفته تبقى فتظهر في الأرباح
-            bool hasGift = false;
+            bool hasGift = false, hasSiBarcode = false;
             foreach (DataRow r in Query("PRAGMA table_info(SaleItems)").Rows)
+            {
                 if (Convert.ToString(r["name"]) == "Gift") hasGift = true;
+                if (Convert.ToString(r["name"]) == "Barcode") hasSiBarcode = true;
+            }
             if (!hasGift) Exec("ALTER TABLE SaleItems ADD COLUMN Gift INTEGER DEFAULT 0");
+            // باركود سطر "إدخال سريع" (ProductId = 0): صنف بيع بعدد وسعر فقط، يُكمَل إدخاله لاحقاً فتُربط سطوره به
+            if (!hasSiBarcode) Exec("ALTER TABLE SaleItems ADD COLUMN Barcode TEXT");
+            Exec("CREATE INDEX IF NOT EXISTS ix_saleitems_barcode ON SaleItems(Barcode)");
 
             if (!hasCur) Exec("ALTER TABLE Payments ADD COLUMN Currency TEXT DEFAULT 'SYP'");
             if (!hasRate) Exec("ALTER TABLE Payments ADD COLUMN Rate REAL DEFAULT 1");

@@ -14,7 +14,7 @@ namespace ShopManager
     /// وسعرها مشترك: يُحفظ في كل التفريعات، وأي تعديل لاحق لسعر إحداها يُنسخ لأخواتها (مُشغّل في القاعدة).
     /// السعر: سعر الشراء بالليرة أو بالدولار (سعر البيع يُحسب بنسبة 15% ويتبع سعر الصرف)، أو سعر بيع ثابت بالليرة.
     /// </summary>
-    public class ScanNewProductDialog : Form
+    public class ScanNewProductDialog : Form, IScanTarget
     {
         // تُذكر بين المرات: عند مسح تفريعات نفس الصنف واحدة بعد الأخرى لا يُعاد اختيار الصنف الرئيسي
         static bool lastVariant;
@@ -24,6 +24,17 @@ namespace ShopManager
         public string CreatedName { get; private set; }
         public string Summary { get; private set; }
         public Action Undo { get; private set; }
+
+        // إدخال سريع (فاتورة البيع، باركود غير مسجّل): عدد وسعر فقط لتمشي الفاتورة، والصنف يُكمَل لاحقاً
+        // من "أصناف تنتظر الإدخال". النتيجة: Quick = true (لم يُنشأ صنف) أو CreatedId (صنف كامل).
+        public bool Quick { get; private set; }
+        public double QuickQty { get; private set; }
+        public double QuickPrice { get; private set; }
+        readonly bool quickMode;
+        readonly TextBox txtQQty = new TextBox { Width = 70, Text = "1", TextAlign = HorizontalAlignment.Center };
+        readonly TextBox txtQPrice = new TextBox { Width = 170, TextAlign = HorizontalAlignment.Center, PlaceholderText = "سعر البيع" };
+        readonly Label lblQTotal = new Label { AutoSize = false, Height = 26, Dock = DockStyle.Top, ForeColor = Color.Navy };
+        Panel quickPanel;
 
         string barcode;                                   // فارغ = بلا باركود (يُكتب اختيارياً في txtBarcode)
         readonly TextBox txtBarcode = new TextBox { PlaceholderText = "اختياري: امسح أو اكتب باركود القطعة" };
@@ -54,13 +65,22 @@ namespace ShopManager
         /// <param name="barcode">الباركود الممسوح، أو فارغ (يُكتب في النافذة اختيارياً).</param>
         /// <param name="defaultCur">عملة سعر الشراء الافتراضية (عملة فاتورة المشتريات).</param>
         /// <param name="withDates">إظهار تاريخي الإنتاج والانتهاء (من فاتورة المشتريات).</param>
-        public ScanNewProductDialog(string barcode, string typed, string defaultCur = "SYP", bool withDates = false)
+        /// <param name="quickSale">فاتورة البيع: قسم "إدخال سريع" (عدد وسعر) أعلى النافذة، والمؤشر على السعر.</param>
+        /// <param name="quickPrice">سعر يُقترح في الإدخال السريع (آخر سعر بيع لنفس الباركود)، 0 = بلا اقتراح.</param>
+        public ScanNewProductDialog(string barcode, string typed, string defaultCur = "SYP", bool withDates = false, bool quickSale = false, double quickPrice = 0)
         {
             this.barcode = (barcode ?? "").Trim();
             this.withDates = withDates;
+            quickMode = quickSale && this.barcode != "";
             UI.Rtl(this);
             Text = this.barcode != "" ? "منتج جديد للباركود " + this.barcode : "صنف جديد";
             Width = 720; Height = withDates ? 740 : 660;
+            if (quickMode)
+            {
+                Text = "باركود غير مسجّل: " + this.barcode;
+                // قسم الإدخال السريع يزيد الطول، والإدخال الكامل يُمرَّر إن لم تتسع الشاشة
+                Height = Math.Min(Height + 200, Screen.PrimaryScreen.WorkingArea.Height - 10);
+            }
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterParent;
             MaximizeBox = false; MinimizeBox = false;
@@ -136,8 +156,32 @@ namespace ShopManager
             btnClose.Click += (a, b) => { DialogResult = DialogResult.Cancel; Close(); };
             buttons.Controls.Add(btnSave); buttons.Controls.Add(btnClose);
 
-            Controls.Add(tl);
-            Controls.Add(buttons);
+            if (quickMode)
+            {
+                btnSave.Text = "حفظ الصنف كاملاً وإضافته للفاتورة";
+                // الترتيب مهم للرسو: آخر ما يُضاف يرسو أولاً (القسم السريع أعلى النافذة، ثم الفاصل، والإدخال الكامل يملأ الباقي)
+                var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+                scroll.Controls.Add(tl);
+                bool canFull = Session.Can(Perm.Products);
+                var sep = new Label
+                {
+                    Dock = DockStyle.Top, Height = 34, TextAlign = ContentAlignment.MiddleCenter,
+                    Font = new Font("Segoe UI", 11, FontStyle.Bold), ForeColor = canFull ? Color.FromArgb(31, 78, 120) : Color.DimGray,
+                    BackColor = Color.FromArgb(235, 242, 250),
+                    Text = canFull ? "أو أدخل الصنف كاملاً (اسم، سعر، تفاصيل) فيُحفظ في قائمة الأصناف:" : "إدخال الصنف كاملاً يحتاج صلاحية الأصناف. استعمل الإدخال السريع."
+                };
+                if (!canFull) { tl.Enabled = false; btnSave.Enabled = false; }
+                quickPanel = BuildQuickPanel(quickPrice);
+                Controls.Add(scroll);
+                Controls.Add(sep);
+                Controls.Add(quickPanel);
+                Controls.Add(buttons);
+            }
+            else
+            {
+                Controls.Add(tl);
+                Controls.Add(buttons);
+            }
             AcceptButton = btnSave;
             CancelButton = btnClose;
 
@@ -159,10 +203,88 @@ namespace ShopManager
             ModeChanged();
             Shown += (a, b) =>
             {
+                // الإدخال السريع: المؤشر على السعر مباشرة (اكتب السعر ثم Enter)
+                if (quickMode) { txtQPrice.Focus(); txtQPrice.SelectAll(); return; }
                 Control f = rbSingle.Checked ? (Control)txtName : cmbGroup.Text.Trim() == "" ? (Control)cmbGroup : txtFlavor;
                 f.Focus();
                 if (f is TextBox t) t.SelectionStart = t.TextLength;
             };
+        }
+
+        Panel BuildQuickPanel(double quickPrice)
+        {
+            var p = new Panel { Dock = DockStyle.Top, Height = 168, BackColor = Color.FromArgb(255, 248, 225), Padding = new Padding(16, 8, 16, 8) };
+            var title = new Label
+            {
+                Text = "إدخال سريع: العدد والسعر فقط، لتمشي الفاتورة الآن",
+                Font = new Font("Segoe UI", 12, FontStyle.Bold), ForeColor = Color.FromArgb(150, 80, 0), AutoSize = true, Dock = DockStyle.Top
+            };
+            var hint = new Label
+            {
+                Text = "يُحفظ بالباركود، وتُكمِل إدخال الصنف لاحقاً من (الأصناف ← أصناف تنتظر الإدخال).",
+                ForeColor = Color.DimGray, AutoSize = true, Dock = DockStyle.Top, Font = new Font("Segoe UI", 10)
+            };
+            var row = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false, Padding = new Padding(0, 8, 0, 0) };
+            txtQQty.Font = new Font("Segoe UI", 15);
+            txtQPrice.Font = new Font("Segoe UI", 16, FontStyle.Bold);
+            lblQTotal.Font = new Font("Segoe UI", 12, FontStyle.Bold);
+            if (quickPrice > 0) txtQPrice.Text = quickPrice.ToString("0.##", CultureInfo.InvariantCulture);
+            var btnQuick = new Button { Text = "إضافة للفاتورة (Enter)", AutoSize = true, Height = 40, Font = new Font("Segoe UI", 12, FontStyle.Bold), BackColor = Color.FromArgb(255, 224, 160), Margin = new Padding(12, 4, 3, 0) };
+            btnQuick.Click += (a, b) => AcceptQuick();
+            row.Controls.Add(new Label { Text = "العدد:", AutoSize = true, Margin = new Padding(3, 12, 3, 0) });
+            row.Controls.Add(txtQQty);
+            row.Controls.Add(new Label { Text = "سعر القطعة (ل.س):", AutoSize = true, Margin = new Padding(14, 12, 3, 0) });
+            row.Controls.Add(txtQPrice);
+            row.Controls.Add(btnQuick);
+            txtQQty.TextChanged += (a, b) => ShowQuickTotal();
+            txtQPrice.TextChanged += (a, b) => ShowQuickTotal();
+            ShowQuickTotal();
+            // نفس ترتيب الرسو: آخر ما يُضاف يكون في الأعلى
+            p.Controls.Add(lblQTotal);
+            p.Controls.Add(row);
+            p.Controls.Add(hint);
+            p.Controls.Add(title);
+            return p;
+        }
+
+        void ShowQuickTotal()
+        {
+            double q = Db.Num(txtQQty.Text), pr = Db.Num(txtQPrice.Text);
+            lblQTotal.Text = q > 0 && pr > 0 ? "المجموع: " + (q * pr).ToString("N0") + " ل.س" : "";
+        }
+
+        void AcceptQuick()
+        {
+            double q = Db.Num(txtQQty.Text), pr = Db.Num(txtQPrice.Text);
+            if (q <= 0) { System.Media.SystemSounds.Hand.Play(); txtQQty.Focus(); txtQQty.SelectAll(); return; }
+            if (pr <= 0) { System.Media.SystemSounds.Hand.Play(); txtQPrice.Focus(); txtQPrice.SelectAll(); return; }
+            Quick = true; QuickQty = q; QuickPrice = pr;
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        /// <summary>Enter داخل قسم الإدخال السريع يضيف السطر السريع، وفي الإدخال الكامل يحفظ الصنف (زر القبول).</summary>
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (quickMode && keyData == Keys.Enter && quickPanel != null && quickPanel.ContainsFocus) { AcceptQuick(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        /// <summary>سعر بيع ثابت مقترح للإدخال الكامل (من أصناف تنتظر الإدخال: آخر سعر بيع سريع).</summary>
+        public void PresetSell(double sell)
+        {
+            if (sell <= 0) return;
+            txtSell.Text = sell.ToString("0.##", CultureInfo.InvariantCulture);   // TextChanged يجعله سعراً ثابتاً
+        }
+
+        /// <summary>
+        /// الماسح والنافذة مفتوحة: الباركود يذهب لخانة الباركود إن كانت ظاهرة، وإلا صوت تنبيه فقط
+        /// (بدل أن يُكتب حرفاً حرفاً في خانة السعر أو الاسم).
+        /// </summary>
+        public void ReceiveScan(string code)
+        {
+            if (txtBarcode.Parent != null) { txtBarcode.Text = code; txtBarcode.Focus(); txtBarcode.SelectionStart = txtBarcode.TextLength; return; }
+            System.Media.SystemSounds.Exclamation.Play();
         }
 
         /// <summary>

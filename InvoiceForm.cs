@@ -16,7 +16,7 @@ namespace ShopManager
     {
         class Line
         {
-            public int Id; public string Name, Kind; public double Qty, Price, Prev, Cost; public bool Gift;
+            public int Id; public string Name, Kind, Barcode = ""; public double Qty, Price, Prev, Cost; public bool Gift;
             // المشتريات: سطر علبة (Qty وPrice هنا بالقطعة؛ PackPrice سعر العلبة بعملة الفاتورة).
             // SellMode "m": نسبة ربح جديدة NewMargin (كسر)، "s": سعر مبيع ثابت NewSell للقطعة، "": تسعير الصنف كما هو
             public string Pack = "", SellMode = ""; public double Pieces = 1, PackPrice, NewMargin, NewSell;
@@ -24,12 +24,15 @@ namespace ShopManager
 
         // هدية للزبون: العمود المخفي Gift يحمل سعر البيع الأصلي (لإرجاعه عند إلغاء الهدية)، وفارغ للسطر العادي.
         // السطر الهدية سعره 0 ويُعرض ويُطبع "هدية"، واسمه يُميَّز بـ " (هدية)" ليبقى منفصلاً في المرتجعات.
-        const string GiftSuffix = " (هدية)";
+        public const string GiftSuffix = " (هدية)";
         static bool IsGift(DataGridViewRow r) { return !string.IsNullOrEmpty(Convert.ToString(r.Cells["Gift"].Value)); }
 
         // نوع السطر في العمود المخفي Kind: "" صنف عادي، "open" صنف يُسعَّر عند البيع (رصيد، بزورات)،
-        // "free" بند غير مسجّل في الأصناف (Id = 0، كلفته في العمود المخفي Cost).
-        const string KindOpen = "open", KindFree = "free";
+        // "free" بند غير مسجّل في الأصناف (Id = 0، كلفته في العمود المخفي Cost)،
+        // "pending" إدخال سريع لباركود غير مسجّل (Id = 0، الباركود في العمود المخفي Barcode): يُكمَل الصنف لاحقاً فتُربط سطوره به.
+        const string KindOpen = "open", KindFree = "free", KindPending = "pending";
+        /// <summary>اسم سطر الإدخال السريع في الفاتورة والإيصال حتى يُكمَل الصنف (LRM يُبقي الأرقام بترتيبها بعد العربي).</summary>
+        public static string PendingName(string barcode) { return "صنف جديد ‎" + barcode; }
         static string KindOf(DataGridViewRow r) { return Convert.ToString(r.Cells["Kind"].Value) ?? ""; }
         static bool IsOpen(DataRow p) { return p.Table.Columns.Contains("OpenPrice") && Db.D(p["OpenPrice"]) == 1; }
         class Draft { public List<object[]> Rows = new List<object[]>(); public string Party, Discount, Paid, InvNo; }
@@ -162,6 +165,8 @@ namespace ShopManager
             }
             grid.Columns["MarginPct"].ToolTipText = "نسبة الربح من سعر الشراء. اكتبها فيُحسب سعر المبيع منها (ويتبع سعر الشراء لاحقاً).";
             grid.Columns["Sell"].ToolTipText = "اكتب سعر مبيع ثابتاً للقطعة الواحدة، أو امسحه للرجوع لتسعير الصنف الحالي.";
+            // آخر عمود دائماً (الإضافات بالترتيب لا تصله): باركود سطر الإدخال السريع
+            grid.Columns.Add("Barcode", "Barcode"); grid.Columns["Barcode"].Visible = false;
             grid.Columns["MarginPct"].DisplayIndex = grid.Columns["Prev"].DisplayIndex + 1;
             grid.Columns["Sell"].DisplayIndex = grid.Columns["MarginPct"].DisplayIndex + 1;
             grid.CellFormatting += (a, e) =>
@@ -424,8 +429,9 @@ namespace ShopManager
             bool numeric = code.Length >= 6 && code.Trim().Trim('0', '1', '2', '3', '4', '5', '6', '7', '8', '9') == "";
             if (numeric)
             {
-                if (!sale && AskPack(code, null)) return;
-                Status("الباركود غير مسجّل: " + code + (sale ? "  (أضفه من شاشة الأصناف)" : ""), true);
+                if (sale) { UnknownBarcode(code); return; }
+                if (AskPack(code, null)) return;
+                Status("الباركود غير مسجّل: " + code, true);
                 return;
             }
 
@@ -693,6 +699,46 @@ namespace ShopManager
             ScrollTo(idx);
             Recalc();
             Status("", false);
+            txtBarcode.Focus();
+        }
+
+        /// <summary>
+        /// باركود غير مسجّل في فاتورة البيع: نافذة فيها إدخال سريع (عدد وسعر، والمؤشر على السعر)
+        /// وتحته إدخال الصنف كاملاً. الإدخال السريع سطر بلا صنف يحمل الباركود، يُكمَل لاحقاً من "أصناف تنتظر الإدخال".
+        /// </summary>
+        void UnknownBarcode(string code)
+        {
+            // نفس الباركود مُدخل سريعاً في هذه الفاتورة: مسحه ثانيةً قطعة إضافية بلا نافذة
+            foreach (DataGridViewRow r in grid.Rows)
+                if (KindOf(r) == KindPending && !IsGift(r) && Convert.ToString(r.Cells["Barcode"].Value) == code)
+                {
+                    PushDraft("إضافة صنف");
+                    r.Cells["Qty"].Value = (Db.Num(Convert.ToString(r.Cells["Qty"].Value)) + 1).ToString("0.##", Inv);
+                    ScrollTo(r.Index);
+                    Status("صنف جديد (" + code + "): قطعة إضافية.", false);
+                    return;
+                }
+
+            // آخر سعر بيع سريع لنفس الباركود (بيع سابق لم يُكمَل صنفه بعد) يُقترح في خانة السعر
+            double last = Db.D(Db.Scalar("SELECT UnitPrice FROM SaleItems WHERE Barcode=@p0 AND IFNULL(ProductId,0)=0 AND IFNULL(Gift,0)=0 ORDER BY Id DESC LIMIT 1", code));
+            using (var d = new ScanNewProductDialog(code, "", "SYP", false, true, last))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) { Status("لم يُضف الباركود " + code + ".", true); txtBarcode.Focus(); return; }
+                if (!d.Quick)
+                {
+                    // صنف كامل حُفظ في القائمة: يُضاف كأي صنف
+                    var t = Db.Query("SELECT * FROM Products WHERE Id=@p0", d.CreatedId);
+                    if (t.Rows.Count == 1) { Status(d.Summary, false); AddProduct(t.Rows[0]); }   // تنبيه "بلا سعر" من AddProduct يظهر فوق الملخص
+                    txtBarcode.Focus();
+                    return;
+                }
+                PushDraft("إدخال سريع");
+                int idx = grid.Rows.Add(0, PendingName(code), d.QuickQty.ToString("0.##", Inv), d.QuickPrice.ToString("0.##", Inv), "", "—", "", KindPending, "0", "");
+                grid.Rows[idx].Cells["Barcode"].Value = code;
+                ScrollTo(idx);
+                Recalc();
+                Status("إدخال سريع للباركود " + code + ". أكمِل الصنف لاحقاً من: الأصناف ← أصناف تنتظر الإدخال.", false);
+            }
             txtBarcode.Focus();
         }
 
@@ -1004,8 +1050,9 @@ namespace ShopManager
 
             DataTable it = Db.Query(sale
                 ? "SELECT si.ProductId, si.Name, si.Qty, si.UnitPrice AS Price, IFNULL(p.Stock,0) AS Stock, si.UnitCost AS Cost, " +
-                  "CASE WHEN IFNULL(si.ProductId,0)=0 THEN '" + KindFree + "' WHEN IFNULL(p.OpenPrice,0)=1 THEN '" + KindOpen + "' ELSE '' END AS Kind, " +
-                  "IFNULL(si.Gift,0) AS Gift, IFNULL(p.SellPrice,0) AS SellNow " +
+                  "CASE WHEN IFNULL(si.ProductId,0)=0 AND IFNULL(si.Barcode,'')<>'' THEN '" + KindPending + "' " +
+                  "WHEN IFNULL(si.ProductId,0)=0 THEN '" + KindFree + "' WHEN IFNULL(p.OpenPrice,0)=1 THEN '" + KindOpen + "' ELSE '' END AS Kind, " +
+                  "IFNULL(si.Gift,0) AS Gift, IFNULL(p.SellPrice,0) AS SellNow, IFNULL(si.Barcode,'') AS Barcode " +
                   "FROM SaleItems si LEFT JOIN Products p ON p.Id=si.ProductId WHERE si.SaleId=@p0 ORDER BY si.Id"
                 : "SELECT pi.ProductId, IFNULL(pr.Name,'(صنف محذوف)') AS Name, pi.Qty, pi.UnitCost AS Price, IFNULL(pr.Stock,0) AS Stock, 0 AS Cost, '' AS Kind, " +
                   "IFNULL(pi.PackBarcode,'') AS Pack, IFNULL(pi.PackPieces,0) AS Pieces, IFNULL(pr.Margin,-1) AS PMargin, IFNULL(pr.SellPrice,0) AS PSell " +
@@ -1045,6 +1092,11 @@ namespace ShopManager
                     {
                         grid.Rows[ri].Cells["PMargin"].Value = Db.D(r["PMargin"]).ToString(Inv);
                         grid.Rows[ri].Cells["PSell"].Value = Db.D(r["PSell"]).ToString(Inv);
+                    }
+                    else if (kind == KindPending)
+                    {
+                        grid.Rows[ri].Cells["Barcode"].Value = Convert.ToString(r["Barcode"]);
+                        grid.Rows[ri].Cells["Cost"].Value = "0";
                     }
                 }
                 if (!sale)
@@ -1170,6 +1222,7 @@ namespace ShopManager
                         double st = Db.Num(Convert.ToString(r.Cells["Stock"].Value));
                         r.DefaultCellStyle.BackColor = IsGift(r) ? Color.FromArgb(225, 248, 230)                 // هدية
                                                      : kind == KindFree ? Color.FromArgb(255, 250, 220)          // بند غير مسجّل
+                                                     : kind == KindPending ? Color.FromArgb(255, 232, 200)       // إدخال سريع ينتظر إكمال الصنف
                                                      : kind == "" && q > st ? Color.MistyRose : Color.White;
                         // سعر بيع أقل من سعر الشراء: الخانة بالأحمر
                         double cs = Db.Num(Convert.ToString(r.Cells["CostSyp"].Value).Replace(",", ""));
@@ -1282,6 +1335,7 @@ namespace ShopManager
                 if (mode == "m" && newMargin <= 0) { UI.Warn(this, "نسبة الربح غير صحيحة للصنف: " + r.Cells["Name"].Value + "\n(اكتب رقماً أكبر من صفر، أو امسح الخانة)"); return false; }
                 if (mode == "s" && newSell <= 0) { UI.Warn(this, "سعر المبيع غير صحيح للصنف: " + r.Cells["Name"].Value + "\n(اكتب سعراً أكبر من صفر، أو امسح الخانة)"); return false; }
                 lines.Add(new Line { Id = Convert.ToInt32(r.Cells["Id"].Value), Name = Convert.ToString(r.Cells["Name"].Value), Kind = kind, Qty = q * pcs, Price = gift ? 0 : p / pcs,
+                                     Barcode = Convert.ToString(r.Cells["Barcode"].Value) ?? "",
                                      Prev = Db.Num(Convert.ToString(r.Cells["Prev"].Value)) / pcs, Cost = Db.Num(Convert.ToString(r.Cells["Cost"].Value)), Gift = gift,
                                      Pack = sale ? "" : PackOf(r), Pieces = pcs, PackPrice = p,
                                      SellMode = mode, NewMargin = newMargin, NewSell = newSell });
@@ -1414,7 +1468,7 @@ namespace ShopManager
                         foreach (var l in lines)
                         {
                             double cost = 0;
-                            if (l.Kind == KindFree) cost = l.Cost;
+                            if (l.Kind == KindFree || l.Kind == KindPending) cost = l.Cost;   // الإدخال السريع: 0 حتى يُكمَل الصنف
                             else if (l.Kind == KindOpen)
                             {
                                 // مبلغ يُحدَّد عند البيع: الكلفة = المبلغ ÷ (1 + نسبة الربح من شاشة الأصناف)
@@ -1434,8 +1488,8 @@ namespace ShopManager
                                     }
                                 }
                             }
-                            Db.ExecTx(c, tx, "INSERT INTO SaleItems(SaleId,ProductId,Name,Qty,UnitPrice,UnitCost,Gift) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6)",
-                                saleId, l.Id, l.Name, l.Qty, l.Price, cost, l.Gift ? 1 : 0);
+                            Db.ExecTx(c, tx, "INSERT INTO SaleItems(SaleId,ProductId,Name,Qty,UnitPrice,UnitCost,Gift,Barcode) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7)",
+                                saleId, l.Id, l.Name, l.Qty, l.Price, cost, l.Gift ? 1 : 0, l.Kind == KindPending && l.Barcode != "" ? l.Barcode : null);
                             Db.ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)-@p0 WHERE Id=@p1", l.Qty, l.Id);
                         }
                         if (editId > 0 && editExtraPayId > 0)

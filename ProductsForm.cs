@@ -140,6 +140,12 @@ namespace ShopManager
             };
             bar.Controls.Add(MakeBtn("استيراد من CSV", (a, b) => ImportCsv()));
             bar.Controls.Add(MakeBtn("ربط الباركود بالمسح", (a, b) => UI.ShowPage(new BarcodeLinkForm(), () => { if (!IsDisposed && tbl.GetChanges() == null) Reload(); })));
+            // باركودات بيعت بإدخال سريع من فاتورة البيع (عدد وسعر فقط) وتنتظر إدخال الصنف
+            long pending = 0;
+            try { pending = PendingProducts.Count(); } catch { }
+            var btnPending = MakeBtn("أصناف تنتظر الإدخال" + (pending > 0 ? " (" + pending + ")" : ""), (a, b) => UI.ShowPage(new PendingProductsForm(), () => { if (!IsDisposed && tbl.GetChanges() == null) Reload(); }));
+            if (pending > 0) btnPending.BackColor = Color.FromArgb(255, 224, 160);
+            bar.Controls.Add(btnPending);
             bar.Controls.Add(MakeBtn("تصدير إلى إكسل", (a, b) => ExportExcel()));
             bar.Controls.Add(MakeBtn("اعتماد المخزون كمخزون افتتاحي", (a, b) => SetOpeningStock()));
             bar.Controls.Add(MakeBtn("أسماء المورد المحفوظة", (a, b) => { new AliasesForm().Show(); }));
