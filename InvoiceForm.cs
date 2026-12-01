@@ -250,9 +250,10 @@ namespace ShopManager
             cmbParty.Width = 220;
             cmbParty.Margin = new Padding(4, 8, 4, 0);
             cmbParty.DropDownStyle = ComboBoxStyle.DropDown;
-            cmbParty.AutoCompleteMode = AutoCompleteMode.SuggestAppend;
-            cmbParty.AutoCompleteSource = AutoCompleteSource.ListItems;
+            // بحث ذكي كبحث الأصناف (كلمات بأي ترتيب، وخطأ إملائي) بدل الإكمال التلقائي من أول الاسم فقط
+            cmbParty.AutoCompleteMode = AutoCompleteMode.None;
             top.Controls.Add(cmbParty);
+            SetupPartySuggest();
             if (sale)
             {
                 Big(lblPrev, Color.DarkRed);
@@ -395,9 +396,128 @@ namespace ShopManager
         {
             string current = cmbParty.Text;
             cmbParty.Items.Clear();
-            var t = Db.Query("SELECT Name FROM " + (sale ? "Customers" : "Suppliers") + " ORDER BY Name");
-            foreach (DataRow r in t.Rows) cmbParty.Items.Add(Convert.ToString(r[0]));
-            cmbParty.Text = current;
+            var t = Db.Query("SELECT Id, Name FROM " + (sale ? "Customers" : "Suppliers") + " ORDER BY Name");
+            foreach (DataRow r in t.Rows) cmbParty.Items.Add(Convert.ToString(r["Name"]));
+            partySearch = new SmartSearch(t);
+            settingParty = true;
+            try { cmbParty.Text = current; } finally { settingParty = false; }
+        }
+
+        // ---------------- البحث الذكي عن الزبون/المورد ----------------
+        // قائمة اقتراحات تحت خانة الاسم بنفس محرّك بحث الأصناف (SmartSearch): الكلمات بأي ترتيب،
+        // وتكفي بداية الكلمة، ويُسامَح الخطأ الإملائي. القائمة فوق الجدول (ابن للنافذة لا للشريط العلوي)
+        // كي لا يُعاد ترتيب الشريط مع كل حرف (إعادة الترتيب تجعل Windows يستبدل النص المكتوب في الـ ComboBox).
+        readonly ListBox lstParty = new ListBox();
+        SmartSearch partySearch;
+        bool settingParty;
+        const int PartySuggestMax = 8;
+        struct RECT { public int Left, Top, Right, Bottom; }
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
+
+        void SetupPartySuggest()
+        {
+            lstParty.Visible = false;
+            lstParty.TabStop = false;
+            lstParty.IntegralHeight = false;
+            lstParty.Font = new Font("Segoe UI", 12);
+            lstParty.RightToLeft = RightToLeft.Yes;
+            lstParty.BorderStyle = BorderStyle.FixedSingle;
+            lstParty.BackColor = Color.FromArgb(255, 255, 235);
+            Controls.Add(lstParty);
+
+            cmbParty.TextChanged += (a, b) => RefreshPartySuggest();
+            cmbParty.DropDown += (a, b) => HidePartySuggest();   // القائمة الأصلية (السهم) تعرض كل الأسماء
+            cmbParty.KeyDown += (a, b) =>
+            {
+                if (b.KeyCode == Keys.Down || b.KeyCode == Keys.Up)
+                {
+                    if (cmbParty.DroppedDown) return;
+                    if (!lstParty.Visible) { RefreshPartySuggest(); if (!lstParty.Visible) return; }
+                    int i = lstParty.SelectedIndex + (b.KeyCode == Keys.Down ? 1 : -1);
+                    lstParty.SelectedIndex = Math.Max(0, Math.Min(lstParty.Items.Count - 1, i));
+                    b.Handled = true; b.SuppressKeyPress = true;
+                }
+                else if (b.KeyCode == Keys.Enter && lstParty.Visible && lstParty.SelectedIndex >= 0)
+                { AcceptPartySuggest(); b.Handled = true; b.SuppressKeyPress = true; }
+                else if (b.KeyCode == Keys.Escape && lstParty.Visible)
+                { HidePartySuggest(); b.Handled = true; b.SuppressKeyPress = true; }
+            };
+            // الضغط على القائمة ينقل التركيز إليها أولاً، فلا تُخفى إلا إن خرج التركيز من الخانة والقائمة معاً
+            EventHandler leave = (a, b) => BeginInvoke(new Action(() =>
+            {
+                if (!cmbParty.ContainsFocus && !lstParty.Focused) HidePartySuggest();
+            }));
+            cmbParty.Leave += leave;
+            lstParty.Leave += leave;
+            lstParty.MouseClick += (a, b) =>
+            {
+                int i = lstParty.IndexFromPoint(b.Location);
+                if (i < 0) return;
+                lstParty.SelectedIndex = i;
+                AcceptPartySuggest();
+            };
+        }
+
+        void RefreshPartySuggest()
+        {
+            if (settingParty || partySearch == null || !cmbParty.ContainsFocus) { HidePartySuggest(); return; }
+            string typed = cmbParty.Text.Trim();
+            var hits = partySearch.Search(typed, PartySuggestMax);
+            // لا داعي للقائمة إن كان المكتوب هو الاسم الوحيد المطابق
+            if (hits.Count == 0 || (hits.Count == 1 && hits[0].Name == typed)) { HidePartySuggest(); return; }
+
+            lstParty.BeginUpdate();
+            lstParty.Items.Clear();
+            foreach (var h in hits) lstParty.Items.Add(h.Name);
+            lstParty.SelectedIndex = 0;
+            lstParty.EndUpdate();
+
+            // النافذة معكوسة (RightToLeftLayout) والشريط العلوي غير معكوس، فجمع المواضع يخطئ.
+            // نأخذ حافة الخانة على الشاشة ونحوّلها لإحداثيات النافذة (Windows يراعي العكس):
+            // في النافذة المعكوسة موضع الابن هو حافته اليمنى، فتُحاذى القائمة على يمين الخانة، وإلا على يسارها.
+            RECT wr;
+            GetWindowRect(cmbParty.Handle, out wr);
+            bool mirrored = RightToLeftLayout && RightToLeft == RightToLeft.Yes;
+            lstParty.Location = PointToClient(new Point(mirrored ? wr.Right : wr.Left, wr.Bottom));
+            lstParty.Width = Math.Max(cmbParty.Width, 300);
+            lstParty.Height = lstParty.ItemHeight * hits.Count + 4;
+            lstParty.Visible = true;
+            lstParty.BringToFront();
+        }
+
+        void HidePartySuggest() { if (lstParty.Visible) lstParty.Visible = false; }
+
+        void AcceptPartySuggest()
+        {
+            if (lstParty.SelectedIndex < 0) return;
+            string name = Convert.ToString(lstParty.SelectedItem);
+            HidePartySuggest();
+            settingParty = true;
+            try { cmbParty.Text = name; } finally { settingParty = false; }
+            cmbParty.Focus();
+            cmbParty.SelectionStart = cmbParty.Text.Length;
+            cmbParty.SelectionLength = 0;
+        }
+
+        /// <summary>
+        /// اسم غير مسجّل عند الحفظ: يُقترح أقرب اسم مسجّل (خطأ إملائي أو كلمات بترتيب آخر) قبل إنشاء زبون/مورد جديد.
+        /// يعيد الاسم المعتمد (المقترح إن قبله المستخدم، وإلا المكتوب كما هو).
+        /// </summary>
+        string ResolveParty(string party)
+        {
+            if (party == "" || partySearch == null) return party;
+            string table = sale ? "Customers" : "Suppliers";
+            if (Db.Scalar("SELECT 1 FROM " + table + " WHERE Name=@p0", party) != null) return party;
+            var hits = partySearch.Search(party, 1, 0.5);
+            if (hits.Count == 0) return party;
+            string who = sale ? "الزبون" : "المورد";
+            if (!UI.Confirm(this, who + " \"" + party + "\" غير مسجّل.\n\nهل تقصد \"" + hits[0].Name + "\"؟\n\n" +
+                                  "نعم: الفاتورة على \"" + hits[0].Name + "\"\n" +
+                                  "لا: إضافة \"" + party + "\" " + (sale ? "زبوناً جديداً" : "مورداً جديداً")))
+                return party;
+            settingParty = true;
+            try { cmbParty.Text = hits[0].Name; } finally { settingParty = false; }
+            return hits[0].Name;
         }
 
         // ---------------- الأصناف ----------------
@@ -1373,7 +1493,7 @@ namespace ShopManager
                 return false;
             }
             double paid = string.IsNullOrWhiteSpace(txtPaid.Text) ? net : Db.Num(txtPaid.Text);
-            string party = cmbParty.Text.Trim();
+            string party = ResolveParty(cmbParty.Text.Trim());
             lastExtra = 0; lastExtraPayId = 0;
             double extra = 0;
             if (paid > net + 1e-9)
