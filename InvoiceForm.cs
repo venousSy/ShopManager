@@ -53,6 +53,10 @@ namespace ShopManager
         bool closeOnShow;
         double cachedPrev, editPrevBal;
         string editPartyName = "";
+        // تعديل فاتورة بيع: الزائد على صافيها مسجّل دفعةً منفصلة بملاحظة "مع فاتورة البيع رقم X"
+        long editExtraPayId;
+        double editExtraAmt;
+        static string ExtraNote(long saleId) { return "مع فاتورة البيع رقم " + saleId; }
         readonly Label lblPrev = new Label();
         readonly Label lblDue = new Label();
         int lastChanged;
@@ -750,7 +754,13 @@ namespace ShopManager
             DataRow hr = h.Rows[0];
             Text = (sale ? "تعديل فاتورة بيع رقم " : "تعديل فاتورة مشتريات رقم ") + editId;
             editPartyName = Convert.ToString(hr["PName"]);
-            if (sale) editPrevBal = Db.D(hr["PrevBal"]);
+            if (sale)
+            {
+                editPrevBal = Db.D(hr["PrevBal"]);
+                // الدفعة الزائدة المسجّلة مع هذه الفاتورة: تُعرض ضمن المدفوع (كما كتبه البائع)، وتُستبدل عند الحفظ
+                DataTable ep = Db.Query("SELECT Id, Amount FROM Payments WHERE PartyType='C' AND Note=@p0 ORDER BY Id DESC LIMIT 1", ExtraNote(editId));
+                if (ep.Rows.Count > 0) { editExtraPayId = Convert.ToInt64(ep.Rows[0]["Id"]); editExtraAmt = Db.D(ep.Rows[0]["Amount"]); }
+            }
 
             DataTable it = Db.Query(sale
                 ? "SELECT si.ProductId, si.Name, si.Qty, si.UnitPrice AS Price, IFNULL(p.Stock,0) AS Stock, si.UnitCost AS Cost, " +
@@ -784,7 +794,7 @@ namespace ShopManager
                 cmbParty.Text = editPartyName;
                 double disc = Db.D(hr["Discount"]);
                 txtDiscount.Text = disc > 0 ? disc.ToString("0.##", Inv) : "";
-                txtPaid.Text = Db.D(hr["Paid"]).ToString("0.##", Inv);
+                txtPaid.Text = (Db.D(hr["Paid"]) + editExtraAmt).ToString("0.##", Inv);
             }
             finally { busy = false; }
             UpdatePrev();
@@ -956,7 +966,9 @@ namespace ShopManager
             if (editId > 0)
             {
                 if (print && sale) InvoicePrinter.ShowSale(id);
-                UI.Info(this, "تم تعديل " + (sale ? "فاتورة البيع" : "فاتورة المشتريات") + " رقم " + id + ".");
+                UI.Info(this, "تم تعديل " + (sale ? "فاتورة البيع" : "فاتورة المشتريات") + " رقم " + id + "." +
+                              (sale && lastExtra > 0 ? "\nوسُجّل " + lastExtra.ToString("N0") + " ل.س دفعةً من الدين السابق للزبون." :
+                               sale && editExtraAmt > 0 ? "\nوحُذفت الدفعة الزائدة السابقة (" + editExtraAmt.ToString("N0") + " ل.س) المسجّلة مع هذه الفاتورة." : ""));
                 allowClose = true;
                 Close();
                 return;
@@ -1037,7 +1049,10 @@ namespace ShopManager
             if (paid > net + 1e-9)
             {
                 // الزبون دفع أكثر من الفاتورة: إمّا تسديد من دينه السابق، أو باقٍ رُدّ له نقداً
-                if (sale && editId <= 0 && party != "" &&
+                // تعديل فاتورة بزائد لم يتغيّر عمّا سُجّل دفعةً سابقاً: يبقى دفعة بلا سؤال
+                bool sameExtra = sale && editId > 0 && editExtraPayId > 0 && party == editPartyName && Math.Abs(paid - net - editExtraAmt) < 1e-9;
+                if (sameExtra) extra = paid - net;
+                else if (sale && party != "" &&
                     UI.Confirm(this, "المدفوع أكبر من صافي الفاتورة بـ " + (paid - net).ToString("N0") + " ل.س.\n" +
                                      "هل يُسجَّل الزائد دفعةً من الدين السابق للزبون \"" + party + "\"؟\n\n" +
                                      "(اختر \"لا\" إن كان الزائد قد رُدّ للزبون كباقٍ)"))
@@ -1147,10 +1162,23 @@ namespace ShopManager
                                 saleId, l.Id, l.Name, l.Qty, l.Price, cost, l.Gift ? 1 : 0);
                             Db.ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)-@p0 WHERE Id=@p1", l.Qty, l.Id);
                         }
-                        if (extra > 0 && partyId != 0)
+                        if (editId > 0 && editExtraPayId > 0)
                         {
+                            // الدفعة الزائدة القديمة تُعدَّل بالمبلغ الجديد (بتاريخها الأصلي)، أو تُحذف إن لم يبقَ زائد
+                            if (extra > 0 && partyId != 0)
+                            {
+                                Db.ExecTx(c, tx, "UPDATE Payments SET Amount=@p0, PartyId=@p1 WHERE Id=@p2", extra, partyId, editExtraPayId);
+                                lastExtraPayId = editExtraPayId;
+                                lastExtra = extra;
+                            }
+                            else Db.ExecTx(c, tx, "DELETE FROM Payments WHERE Id=@p0", editExtraPayId);
+                        }
+                        else if (extra > 0 && partyId != 0)
+                        {
+                            // في التعديل تأخذ الدفعة تاريخ الفاتورة لتبقى بجانبها في كشف الحساب
+                            object payDate = editId > 0 ? Db.ScalarTx(c, tx, "SELECT Date FROM Sales WHERE Id=@p0", editId) : now;
                             Db.ExecTx(c, tx, "INSERT INTO Payments(Date,PartyType,PartyId,Amount,Note,Currency,Rate) VALUES(@p0,'C',@p1,@p2,@p3,'SYP',1)",
-                                now, partyId, extra, "مع فاتورة البيع رقم " + saleId);
+                                payDate ?? now, partyId, extra, ExtraNote(saleId));
                             lastExtraPayId = Db.LastId(c, tx);
                             lastExtra = extra;
                         }
