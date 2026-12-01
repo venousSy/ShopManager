@@ -17,8 +17,9 @@ namespace ShopManager
         class Line
         {
             public int Id; public string Name, Kind; public double Qty, Price, Prev, Cost; public bool Gift;
-            // المشتريات: سطر علبة (Qty وPrice هنا بالقطعة؛ PackPrice سعر العلبة بعملة الفاتورة)، وReprice نسبة ربح جديدة أو -1
-            public string Pack = ""; public double Pieces = 1, PackPrice, Reprice = -1;
+            // المشتريات: سطر علبة (Qty وPrice هنا بالقطعة؛ PackPrice سعر العلبة بعملة الفاتورة).
+            // SellMode "m": نسبة ربح جديدة NewMargin (كسر)، "s": سعر مبيع ثابت NewSell للقطعة، "": تسعير الصنف كما هو
+            public string Pack = "", SellMode = ""; public double Pieces = 1, PackPrice, NewMargin, NewSell;
         }
 
         // هدية للزبون: العمود المخفي Gift يحمل سعر البيع الأصلي (لإرجاعه عند إلغاء الهدية)، وفارغ للسطر العادي.
@@ -146,9 +147,23 @@ namespace ShopManager
             grid.Columns["CostSyp"].ToolTipText = "للبائع فقط، لا يُطبع للزبون";
             grid.Columns.Add("Gift", "Gift"); grid.Columns["Gift"].Visible = false;
             // المشتريات بالعلبة: Pack = باركود العلبة، Pieces = عدد قطعها (السطر يُعرض بالعلب ويُحفظ بالقطع).
-            // Reprice = نسبة ربح جديدة اختيرت من تنبيه السعر (تُطبَّق عند الحفظ)، Alerted = آخر سعر قطعة نُبّه عليه.
-            foreach (var hidden in new[] { "Pack", "Pieces", "Reprice", "Alerted" })
+            // Alerted = آخر سعر قطعة نُبّه عليه. PMargin/PSell = نسبة الربح وسعر المبيع الحاليان للصنف (قبل هذه الفاتورة).
+            // SellMode: "" يبقى تسعير الصنف كما هو، "m" نسبة ربح جديدة (من عمود النسبة أو تنبيه السعر)، "s" سعر مبيع ثابت كُتب في عمود سعر المبيع.
+            foreach (var hidden in new[] { "Pack", "Pieces", "SellMode", "Alerted", "PMargin", "PSell" })
             { grid.Columns.Add(hidden, hidden); grid.Columns[hidden].Visible = false; }
+            // المشتريات: نسبة الربح وسعر المبيع لكل صنف، تُعرض كما ستصير بعد الحفظ، ويمكن تعديل أيٍّ منهما
+            grid.Columns.Add("MarginPct", "نسبة الربح %"); grid.Columns["MarginPct"].FillWeight = 12;
+            grid.Columns.Add("Sell", "سعر المبيع (ل.س)"); grid.Columns["Sell"].FillWeight = 15;
+            foreach (var n in new[] { "MarginPct", "Sell" })
+            {
+                grid.Columns[n].Visible = !sale;
+                grid.Columns[n].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+                grid.Columns[n].DefaultCellStyle.BackColor = Color.FromArgb(240, 248, 255);
+            }
+            grid.Columns["MarginPct"].ToolTipText = "نسبة الربح من سعر الشراء. اكتبها فيُحسب سعر المبيع منها (ويتبع سعر الشراء لاحقاً).";
+            grid.Columns["Sell"].ToolTipText = "اكتب سعر مبيع ثابتاً للقطعة الواحدة، أو امسحه للرجوع لتسعير الصنف الحالي.";
+            grid.Columns["MarginPct"].DisplayIndex = grid.Columns["Prev"].DisplayIndex + 1;
+            grid.Columns["Sell"].DisplayIndex = grid.Columns["MarginPct"].DisplayIndex + 1;
             grid.CellFormatting += (a, e) =>
             {
                 if (!sale || e.RowIndex < 0 || !IsGift(grid.Rows[e.RowIndex])) return;
@@ -161,7 +176,23 @@ namespace ShopManager
             };
             foreach (var n in new[] { "Qty", "Price", "Total", "Stock", "Prev" })
                 grid.Columns[n].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
-            grid.CellValueChanged += (a, b) => Recalc();
+            grid.CellValueChanged += (a, b) =>
+            {
+                // كتابة المستخدم في عمود النسبة أو سعر المبيع تحدد طريقة التسعير (والخانة الفارغة ترجع لتسعير الصنف)
+                if (!sale && !busy && b.RowIndex >= 0)
+                {
+                    string cn = grid.Columns[b.ColumnIndex].Name;
+                    if (cn == "MarginPct" || cn == "Sell")
+                    {
+                        var r = grid.Rows[b.RowIndex];
+                        bool empty = string.IsNullOrWhiteSpace(Convert.ToString(r.Cells[cn].Value));
+                        busy = true;
+                        try { r.Cells["SellMode"].Value = empty ? "" : cn == "MarginPct" ? "m" : "s"; }
+                        finally { busy = false; }
+                    }
+                }
+                Recalc();
+            };
             grid.RowsRemoved += (a, b) => Recalc();
             grid.CellEndEdit += (a, b) =>
             {
@@ -185,7 +216,8 @@ namespace ShopManager
             grid.UserDeletingRow += (a, b) => PushDraft("حذف سطر");
 
             // الشريط العلوي
-            var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 66, Padding = new Padding(8), BackColor = Color.FromArgb(235, 242, 250) };
+            // يطول تلقائياً إن التفّت الأزرار لسطر ثانٍ (شاشة أضيق)، فلا تختفي خانات سعر الصرف ورقم الفاتورة تحت الجدول
+            var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 66, MinimumSize = new Size(0, 66), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(8), BackColor = Color.FromArgb(235, 242, 250) };
             txtBarcode.Width = 300;
             txtBarcode.Font = new Font("Segoe UI", 15);
             txtBarcode.PlaceholderText = "امسح الباركود أو اكتب اسم الصنف ثم Enter";
@@ -242,6 +274,7 @@ namespace ShopManager
                     bool usd = cmbCur.Text == "USD";
                     txtRate.Enabled = usd;
                     txtRate.Text = usd ? Db.Rate.ToString("0.##", Inv) : "1";
+                    Recalc();          // سعر المبيع المتوقع يتبع عملة الفاتورة
                 };
                 cmbCur.SelectedIndex = 0;
                 txtInvNo.Width = 110;
@@ -474,9 +507,52 @@ namespace ShopManager
             double price = (cost >= 0) ? cost : defPrice;
             int idx = grid.Rows.Add(id, Convert.ToString(p["Name"]), qty.ToString("0.##", Inv), price.ToString("0.##", Inv), "",
                                     Db.D(p["Stock"]).ToString("0.##", Inv), sale ? "" : defPrice.ToString("0.##", Inv), "", "", sale ? CostSyp(p) : "");
+            if (!sale) SetPricing(grid.Rows[idx], p);
             ScrollTo(idx);
             Recalc();
             if (!sale && record) PriceAlert(grid.Rows[idx]);
+        }
+
+        // ---------------- نسبة الربح وسعر المبيع في فاتورة المشتريات ----------------
+        /// <summary>يحفظ في السطر تسعير الصنف الحالي (نسبة الربح وسعر المبيع) ليُعرض كيف سيصير بعد الحفظ.</summary>
+        void SetPricing(DataGridViewRow r, DataRow p)
+        {
+            busy = true;
+            try
+            {
+                r.Cells["PMargin"].Value = (p["Margin"] is DBNull ? -1 : Db.D(p["Margin"])).ToString(Inv);
+                r.Cells["PSell"].Value = Db.D(p["SellPrice"]).ToString(Inv);
+            }
+            finally { busy = false; }
+        }
+
+        /// <summary>
+        /// سعر المبيع ونسبة الربح كما ستصير بعد حفظ السطر (بنفس قواعد الحفظ، والتقريب لأقرب 5):
+        /// "m" النسبة المكتوبة، "s" السعر الثابت المكتوب، وإلا تسعير الصنف الحالي (نسبته، أو سعره الثابت، أو 15% لغير المسعّر).
+        /// تُستدعى من Recalc (والخانات تُكتب بلا إطلاق الحساب من جديد).
+        /// </summary>
+        void ShowPricing(DataGridViewRow r)
+        {
+            double unitInv = Db.Num(Convert.ToString(r.Cells["Price"].Value)) / PiecesOf(r);
+            double unitSyp = cmbCur.Text == "USD" ? unitInv * Db.Rate : unitInv;
+            string mode = Convert.ToString(r.Cells["SellMode"].Value);
+            double pm, ps;
+            if (!double.TryParse(Convert.ToString(r.Cells["PMargin"].Value), NumberStyles.Float, Inv, out pm)) pm = -1;   // -1 = سعر ثابت أو غير مسعّر
+            if (!double.TryParse(Convert.ToString(r.Cells["PSell"].Value), NumberStyles.Float, Inv, out ps)) ps = 0;
+            double margin, sell;
+            if (mode == "m") { margin = Db.Num(Convert.ToString(r.Cells["MarginPct"].Value)) / 100.0; sell = unitSyp > 0 ? Packs.Round5(unitSyp * (1 + margin)) : ps; }
+            else if (mode == "s") { sell = Db.Num(Convert.ToString(r.Cells["Sell"].Value)); margin = unitSyp > 0 ? sell / unitSyp - 1 : double.NaN; }
+            else if (pm >= 0) { margin = pm; sell = unitSyp > 0 ? Packs.Round5(unitSyp * (1 + pm)) : ps; }
+            else if (ps > 0) { sell = ps; margin = unitSyp > 0 ? sell / unitSyp - 1 : double.NaN; }
+            else { margin = ProductsForm.DefaultProfitMargin; sell = unitSyp > 0 ? Packs.Round5(unitSyp * (1 + margin)) : 0; }
+            if (mode != "m") r.Cells["MarginPct"].Value = double.IsNaN(margin) ? "" : (margin * 100).ToString("0.#", Inv);
+            if (mode != "s") r.Cells["Sell"].Value = sell > 0 ? sell.ToString("0", Inv) : "";
+            bool low = !double.IsNaN(margin) && unitSyp > 0 && margin < Db.MinMargin - 1e-9;
+            r.Cells["MarginPct"].Style.ForeColor = low ? Color.Firebrick : Color.Empty;
+            // ما سيتغيّر في الصنف: بالأزرق الغامق؛ ما كتبه المستخدم بالخط العريض
+            r.Cells["Sell"].Style.ForeColor = Math.Abs(sell - ps) > 0.5 ? Color.FromArgb(0, 70, 160) : Color.Empty;
+            r.Cells["MarginPct"].Style.Font = mode == "m" ? (giftFont ??= new Font(grid.Font, FontStyle.Bold)) : null;
+            r.Cells["Sell"].Style.Font = mode == "s" ? (giftFont ??= new Font(grid.Font, FontStyle.Bold)) : null;
         }
 
         // ---------------- المشتريات بالعلبة/الكرتونة ----------------
@@ -540,6 +616,7 @@ namespace ShopManager
                 row = grid.Rows[idx];
                 row.Cells["Pack"].Value = barcode;
                 row.Cells["Pieces"].Value = pieces.ToString("0.##", Inv);
+                SetPricing(row, p);
             }
             ScrollTo(row.Index);
             Recalc();
@@ -555,6 +632,7 @@ namespace ShopManager
         void PriceAlert(DataGridViewRow r)
         {
             if (sale || r == null || r.Index < 0 || r.DataGridView == null) return;
+            if (Convert.ToString(r.Cells["SellMode"].Value) != "") return;     // المستخدم حدّد النسبة أو سعر المبيع بنفسه
             double unitInv = Db.Num(Convert.ToString(r.Cells["Price"].Value)) / PiecesOf(r);
             if (unitInv <= 0) return;
             string key = unitInv.ToString("0.####", Inv) + cmbCur.Text;
@@ -572,21 +650,21 @@ namespace ShopManager
             double sellAfter = fixedPrice ? sell : Packs.Round5(unitSyp * (1 + margin));
             double mAfter = sellAfter / unitSyp - 1;
             bool low = mAfter < Db.MinMargin - 1e-9;
-            if (!(fixedPrice && changed) && !low) { r.Cells["Reprice"].Value = ""; return; }
+            if (!(fixedPrice && changed) && !low) return;
             string name = Convert.ToString(p["Name"]);
             using (var d = new PriceAlertDialog(name, oldSyp, unitSyp, sell, fixedPrice, margin, mAfter, changed))
             {
                 if (d.ShowDialog(this) == DialogResult.OK)
                 {
-                    r.Cells["Reprice"].Value = d.ChosenMargin.ToString(Inv);
+                    // كأن المستخدم كتب النسبة في عمودها: تُطبَّق عند الحفظ
+                    busy = true;
+                    try { r.Cells["SellMode"].Value = "m"; r.Cells["MarginPct"].Value = (d.ChosenMargin * 100).ToString("0.##", Inv); }
+                    finally { busy = false; }
+                    Recalc();
                     Status("عند حفظ الفاتورة: سعر مبيع \"" + name + "\" يصير " + Packs.Round5(unitSyp * (1 + d.ChosenMargin)).ToString("N0") +
                            " ل.س (ربح " + (d.ChosenMargin * 100).ToString("0.##") + "%).", false);
                 }
-                else
-                {
-                    r.Cells["Reprice"].Value = "";
-                    Status("سعر مبيع \"" + name + "\" يبقى كما هو.", false);
-                }
+                else Status("سعر مبيع \"" + name + "\" يبقى كما هو.", false);
             }
             txtBarcode.Focus();
         }
@@ -768,7 +846,10 @@ namespace ShopManager
 
         bool CreateNewProduct(string barcode, string name)
         {
-            int newId = NewProductDialog.Ask(this, name, barcode, cmbCur.Text);
+            // نفس نافذة "منتج جديد" في ربط الباركود: صنف مستقل أو تفريعة من صنف رئيسي (السعر مشترك بين التفريعات)
+            int newId;
+            using (var d = new ScanNewProductDialog(barcode, name, cmbCur.Text, true))
+                newId = d.ShowDialog(this) == DialogResult.OK ? d.CreatedId : 0;
             if (newId == 0) return false;
             DataTable t = Db.Query("SELECT * FROM Products WHERE Id=@p0", newId);
             if (t.Rows.Count == 0) return false;
@@ -927,7 +1008,7 @@ namespace ShopManager
                   "IFNULL(si.Gift,0) AS Gift, IFNULL(p.SellPrice,0) AS SellNow " +
                   "FROM SaleItems si LEFT JOIN Products p ON p.Id=si.ProductId WHERE si.SaleId=@p0 ORDER BY si.Id"
                 : "SELECT pi.ProductId, IFNULL(pr.Name,'(صنف محذوف)') AS Name, pi.Qty, pi.UnitCost AS Price, IFNULL(pr.Stock,0) AS Stock, 0 AS Cost, '' AS Kind, " +
-                  "IFNULL(pi.PackBarcode,'') AS Pack, IFNULL(pi.PackPieces,0) AS Pieces " +
+                  "IFNULL(pi.PackBarcode,'') AS Pack, IFNULL(pi.PackPieces,0) AS Pieces, IFNULL(pr.Margin,-1) AS PMargin, IFNULL(pr.SellPrice,0) AS PSell " +
                   "FROM PurchaseItems pi LEFT JOIN Products pr ON pr.Id=pi.ProductId WHERE pi.PurchaseId=@p0 ORDER BY pi.Id", editId);
 
             busy = true;
@@ -950,14 +1031,21 @@ namespace ShopManager
                                                boxPrice.ToString("0.####", Inv), "", "", "", "");
                         grid.Rows[pi].Cells["Pack"].Value = pack;
                         grid.Rows[pi].Cells["Pieces"].Value = pcs.ToString("0.##", Inv);
+                        grid.Rows[pi].Cells["PMargin"].Value = Db.D(r["PMargin"]).ToString(Inv);
+                        grid.Rows[pi].Cells["PSell"].Value = Db.D(r["PSell"]).ToString(Inv);
                         continue;
                     }
-                    grid.Rows.Add(r["ProductId"] is DBNull ? 0 : r["ProductId"], Convert.ToString(r["Name"]), q.ToString("0.##", Inv), price.ToString("0.##", Inv), "",
+                    int ri = grid.Rows.Add(r["ProductId"] is DBNull ? 0 : r["ProductId"], Convert.ToString(r["Name"]), q.ToString("0.##", Inv), price.ToString("0.##", Inv), "",
                                   kind == "" ? shownStock.ToString("0.##", Inv) : "—", sale ? "" : price.ToString("0.##", Inv),
                                   kind, kind == KindFree ? Db.D(r["Cost"]).ToString("0.##", Inv) : "",
                                   sale && kind != KindOpen && Db.D(r["Cost"]) > 0 ? Db.D(r["Cost"]).ToString("#,0", Inv) : "",   // كلفة وقت البيع
                                   // هدية محفوظة: سعرها الأصلي غير مخزّن، فيُعتمد سعر البيع الحالي إن أُلغيت الهدية
                                   sale && Db.D(r["Gift"]) == 1 ? Db.D(r["SellNow"]).ToString("0.##", Inv) : "");
+                    if (!sale)
+                    {
+                        grid.Rows[ri].Cells["PMargin"].Value = Db.D(r["PMargin"]).ToString(Inv);
+                        grid.Rows[ri].Cells["PSell"].Value = Db.D(r["PSell"]).ToString(Inv);
+                    }
                 }
                 if (!sale)
                 {
@@ -1091,6 +1179,7 @@ namespace ShopManager
                     {
                         double prevCost = Db.Num(Convert.ToString(r.Cells["Prev"].Value));
                         r.Cells["Price"].Style.BackColor = Math.Abs(p - prevCost) > 1e-9 ? Color.FromArgb(255, 235, 170) : Color.White;
+                        ShowPricing(r);
                     }
                 }
                 double disc = Db.Num(txtDiscount.Text);
@@ -1187,11 +1276,15 @@ namespace ShopManager
                 bool gift = sale && IsGift(r);
                 // سطر العلبة يُحفظ بالقطع: الكمية × عدد القطع، والسعر ÷ عدد القطع
                 double pcs = sale ? 1 : PiecesOf(r);
-                string rep = Convert.ToString(r.Cells["Reprice"].Value);
+                string mode = sale ? "" : Convert.ToString(r.Cells["SellMode"].Value);
+                double newMargin = mode == "m" ? Db.Num(Convert.ToString(r.Cells["MarginPct"].Value)) / 100.0 : 0;
+                double newSell = mode == "s" ? Db.Num(Convert.ToString(r.Cells["Sell"].Value)) : 0;
+                if (mode == "m" && newMargin <= 0) { UI.Warn(this, "نسبة الربح غير صحيحة للصنف: " + r.Cells["Name"].Value + "\n(اكتب رقماً أكبر من صفر، أو امسح الخانة)"); return false; }
+                if (mode == "s" && newSell <= 0) { UI.Warn(this, "سعر المبيع غير صحيح للصنف: " + r.Cells["Name"].Value + "\n(اكتب سعراً أكبر من صفر، أو امسح الخانة)"); return false; }
                 lines.Add(new Line { Id = Convert.ToInt32(r.Cells["Id"].Value), Name = Convert.ToString(r.Cells["Name"].Value), Kind = kind, Qty = q * pcs, Price = gift ? 0 : p / pcs,
                                      Prev = Db.Num(Convert.ToString(r.Cells["Prev"].Value)) / pcs, Cost = Db.Num(Convert.ToString(r.Cells["Cost"].Value)), Gift = gift,
                                      Pack = sale ? "" : PackOf(r), Pieces = pcs, PackPrice = p,
-                                     Reprice = !sale && !string.IsNullOrEmpty(rep) ? Db.Num(rep) : -1 });
+                                     SellMode = mode, NewMargin = newMargin, NewSell = newSell });
             }
             if (lines.Count == 0) { UI.Warn(this, "الفاتورة فارغة."); return false; }
 
@@ -1402,9 +1495,9 @@ namespace ShopManager
                                 double back = linkCur == cur || linkCur == "" ? l.PackPrice : (cur == "SYP" ? l.PackPrice / rate : l.PackPrice * prate);
                                 Db.ExecTx(c, tx, "UPDATE PackBarcodes SET PackCost=@p0, Currency=@p1 WHERE Barcode=@p2", back, linkCur == "" ? cur : linkCur, l.Pack);
                             }
-                            // "تحديث سعر المبيع" من تنبيه السعر: نسبة الربح الجديدة، فيُحسب سعر المبيع منها في السطر التالي
-                            if (l.Reprice > 0 && l.Price > 0)
-                                Db.ExecTx(c, tx, "UPDATE Products SET Margin=@p0 WHERE Id=@p1", l.Reprice, l.Id);
+                            // نسبة ربح جديدة (من عمود النسبة أو تنبيه السعر): تُكتب قبل التحديث التالي فيُحسب سعر المبيع منها
+                            if (l.SellMode == "m")
+                                Db.ExecTx(c, tx, "UPDATE Products SET Margin=@p0 WHERE Id=@p1", l.NewMargin, l.Id);
                             // صنف بلا سعر بيع ونسبته -1 (لم يُسعَّر بعد) يُسعَّر بالنسبة الافتراضية 15% (@p5).
                             // في SQLite كل التعابير تقرأ القيم القديمة للصف، فشرط "غير مسعّر" يُحسب قبل التحديث.
                             Db.ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)+@p0, CostPrice=CASE WHEN @p1>0 THEN @p1 ELSE CostPrice END, CostCurrency=CASE WHEN @p1>0 THEN @p2 ELSE CostCurrency END, " +
@@ -1412,13 +1505,19 @@ namespace ShopManager
                                 "WHEN @p1>0 AND IFNULL(SellPrice,0)<=0 THEN ROUND(@p1*(1+@p5)*(CASE WHEN @p2='USD' THEN @p4 ELSE 1 END)/5.0)*5 ELSE SellPrice END, " +
                                 "Margin=CASE WHEN @p1>0 AND IFNULL(Margin,-1)<0 AND IFNULL(SellPrice,0)<=0 THEN @p5 ELSE Margin END WHERE Id=@p3",
                                 l.Qty, l.Price, cur, l.Id, rate, ProductsForm.DefaultProfitMargin);
+                            // سطر بلا سعر شراء: النسبة الجديدة تُطبَّق على سعر الشراء المسجّل للصنف
+                            if (l.SellMode == "m" && l.Price <= 0)
+                                Db.ExecTx(c, tx, "UPDATE Products SET SellPrice=ROUND(CostPrice*(1+Margin)*(CASE WHEN CostCurrency='USD' THEN @p0 ELSE 1 END)/5.0)*5 WHERE Id=@p1 AND IFNULL(CostPrice,0)>0", rate, l.Id);
+                            // سعر مبيع ثابت كُتب في الفاتورة (للقطعة الواحدة)
+                            if (l.SellMode == "s")
+                                Db.ExecTx(c, tx, "UPDATE Products SET Margin=-1, SellPrice=@p0 WHERE Id=@p1", l.NewSell, l.Id);
                         }
                         lastId = (int)purId;
                     }
                     tx.Commit();
                     lastRemaining = sale ? rem : 0;
                     lastChanged = 0;
-                    if (!sale) foreach (var l in lines) if (l.Price > 0 && Math.Abs(l.Price - l.Prev) > 1e-9) lastChanged++;
+                    if (!sale) foreach (var l in lines) if ((l.Price > 0 && Math.Abs(l.Price - l.Prev) > 1e-9) || l.SellMode != "") lastChanged++;
                     if (sale && partyId != 0) Db.Unfreeze(partyId);     // أي بيع جديد يُعيد الدين إلى الجاري
                     return true;
                 }

@@ -238,7 +238,9 @@ namespace ShopManager
             // لا صنف بهذا الاسم أو الباركود: إضافته صنفاً جديداً
             if (!UI.Confirm(this, (numeric ? "باركود القطعة " + s : "الصنف \"" + s + "\"") + " غير موجود في قائمة الأصناف.\nإضافته صنفاً جديداً الآن؟"))
             { txtUnit.Focus(); txtUnit.SelectAll(); return false; }
-            int newId = NewProductDialog.Ask(this, numeric ? "" : s, numeric ? s : "", Currency);
+            int newId;
+            using (var d = new ScanNewProductDialog(numeric ? s : "", numeric ? "" : s, Currency, true))     // مستقل أو تفريعة
+                newId = d.ShowDialog(this) == DialogResult.OK ? d.CreatedId : 0;
             if (newId == 0) { txtUnit.Focus(); return false; }
             SetProduct(newId);
             return true;
