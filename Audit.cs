@@ -313,6 +313,37 @@ namespace ShopManager
             catch { }
         }
 
+        // ---------------- أعمدة "أضافه" و"آخر تعديل" في الشاشات ----------------
+        /// <summary>
+        /// يضيف لجدول العرض عمودين للعرض فقط: من أضاف الصف، ومن عدّله آخر مرة ومتى (إن كان للجدول ذلك).
+        /// لا يمسّ حالة الصفوف إن لم تتغيّر القيمة؛ الجداول المربوطة بالحفظ تستدعي AcceptChanges بعده.
+        /// </summary>
+        public static void FillWho(DataTable t, string table, string idCol, string addedCol, string editedCol)
+        {
+            bool edited = editedCol != null && EditedTables.Contains(table);
+            if (!t.Columns.Contains(addedCol)) t.Columns.Add(addedCol, typeof(string));
+            if (edited && !t.Columns.Contains(editedCol)) t.Columns.Add(editedCol, typeof(string));
+            var map = new Dictionary<long, string[]>();
+            try
+            {
+                foreach (DataRow r in Db.Query("SELECT x.Id + 0 AS K, IFNULL(a.Name,'') AS A" +
+                                               (edited ? ", IFNULL(e.Name,'') AS E, IFNULL(substr(x.EditedAt,1,16),'') AS EA" : "") +
+                                               " FROM " + table + " x LEFT JOIN Users a ON a.Id=x.UserId" + (edited ? " LEFT JOIN Users e ON e.Id=x.EditedBy" : "")).Rows)
+                    map[Convert.ToInt64(r["K"])] = new[] { Convert.ToString(r["A"]), edited ? (Convert.ToString(r["E"]) + " " + Convert.ToString(r["EA"])).Trim() : "" };
+            }
+            catch (Exception ex) { LogError(ex); return; }
+            foreach (DataRow r in t.Rows)
+            {
+                if (r.RowState == DataRowState.Deleted || r.RowState == DataRowState.Detached) continue;
+                object idv = r[idCol];
+                if (idv == null || idv is DBNull) continue;
+                string[] v;
+                if (!map.TryGetValue(Convert.ToInt64(idv), out v)) v = new[] { "", "" };
+                if (!Equals(r[addedCol] is DBNull ? "" : r[addedCol], v[0])) r[addedCol] = v[0];
+                if (edited && !Equals(r[editedCol] is DBNull ? "" : r[editedCol], v[1])) r[editedCol] = v[1];
+            }
+        }
+
         // ---------------- صياغة الملخصات ----------------
         static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
         public static string Q(double v) { return v.ToString("0.##", Inv); }

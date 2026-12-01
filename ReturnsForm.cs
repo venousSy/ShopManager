@@ -105,6 +105,16 @@ namespace ShopManager
             lbar.Controls.Add(btnDet);
             if (canEdit) lbar.Controls.Add(btnCancel);
             if (canEdit) lbar.Controls.Add(UndoStack.MakeButton(DoUndo));
+            if (Session.Can(Perm.Audit))
+            {
+                var btnAud = new Button { Text = "سجل التعديلات", AutoSize = true, Margin = new Padding(6, 8, 4, 0) };
+                btnAud.Click += (a, b) =>
+                {
+                    if (logGrid.CurrentRow == null) { UI.Warn(this, "اختر مرتجعاً أولاً."); return; }
+                    AuditLogForm.Open(this, sale ? "SaleReturns" : "PurchaseReturns", Convert.ToInt64(logGrid.CurrentRow.Cells[0].Value), Convert.ToString(logGrid.CurrentRow.Cells[3].Value));
+                };
+                lbar.Controls.Add(btnAud);
+            }
             logGrid.CellDoubleClick += (a, b) => { if (b.RowIndex >= 0) ShowReturnDetails(); };
             pLog.Controls.Add(logGrid);
             pLog.Controls.Add(lbar);
@@ -284,11 +294,11 @@ namespace ShopManager
         {
             logGrid.DataSource = Db.Query(sale
                 ? "SELECT r.Id AS \"رقم المرتجع\", substr(r.Date,1,16) AS \"التاريخ\", r.SaleId AS \"الفاتورة\", IFNULL(c.Name,'نقدي') AS \"الزبون\", " +
-                  "r.Total AS \"القيمة\", r.DebtReduction AS \"خُصم من الدين\", r.RefundCash AS \"رُدّ نقداً\" " +
-                  "FROM SaleReturns r LEFT JOIN Customers c ON c.Id=r.CustomerId ORDER BY r.Id DESC"
+                  "r.Total AS \"القيمة\", r.DebtReduction AS \"خُصم من الدين\", r.RefundCash AS \"رُدّ نقداً\", IFNULL(u.Name,'') AS \"المستخدم\" " +
+                  "FROM SaleReturns r LEFT JOIN Customers c ON c.Id=r.CustomerId LEFT JOIN Users u ON u.Id=r.UserId ORDER BY r.Id DESC"
                 : "SELECT r.Id AS \"رقم المرتجع\", substr(r.Date,1,16) AS \"التاريخ\", r.PurchaseId AS \"الفاتورة\", IFNULL(s.Name,'-') AS \"المورد\", " +
-                  "IFNULL(r.Currency,'SYP') AS \"العملة\", r.Total AS \"القيمة\", r.DebtReduction AS \"خُصم من الدين\", r.RefundCash AS \"استُرد نقداً\" " +
-                  "FROM PurchaseReturns r LEFT JOIN Suppliers s ON s.Id=r.SupplierId ORDER BY r.Id DESC");
+                  "IFNULL(r.Currency,'SYP') AS \"العملة\", r.Total AS \"القيمة\", r.DebtReduction AS \"خُصم من الدين\", r.RefundCash AS \"استُرد نقداً\", IFNULL(u.Name,'') AS \"المستخدم\" " +
+                  "FROM PurchaseReturns r LEFT JOIN Suppliers s ON s.Id=r.SupplierId LEFT JOIN Users u ON u.Id=r.UserId ORDER BY r.Id DESC");
             foreach (DataGridViewColumn c in logGrid.Columns)
                 if (c.ValueType == typeof(double)) { c.DefaultCellStyle.Format = "N2"; c.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter; }
         }

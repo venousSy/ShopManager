@@ -130,6 +130,13 @@ namespace ShopManager
             bar.Controls.Add(btnVar);
             bar.Controls.Add(MakeBtn("حفظ الآن", (a, b) => SaveChanges(false)));
             bar.Controls.Add(MakeBtn("حذف الصنف الحالي", (a, b) => DeleteCurrent()));
+            if (Session.Can(Perm.Audit))
+                bar.Controls.Add(MakeBtn("سجل الصنف", (a, b) =>
+                {
+                    var r = (grid.CurrentRow?.DataBoundItem as DataRowView)?.Row;
+                    if (r == null || !Live(r) || r.RowState == DataRowState.Added || r["Id"] is DBNull) { UI.Warn(this, "اختر صنفاً محفوظاً أولاً."); return; }
+                    AuditLogForm.Open(this, "Products", r["Id"], Convert.ToString(r["Name"]));
+                }));
             Button btnCols = null;
             btnCols = MakeBtn("إظهار / إخفاء العواميد", (a, b) => ShowColumnMenu(btnCols, new Point(0, btnCols.Height)));
             bar.Controls.Add(btnCols);
@@ -632,6 +639,8 @@ namespace ShopManager
                 FreshConnection();
                 ad.Fill(tbl);
                 FillGroupNames(tbl.Rows.Cast<DataRow>());
+                // من أضاف الصنف ومن عدّله آخر مرة (للعرض فقط، مخفيان حتى يُظهرهما المستخدم من قائمة العواميد)
+                Audit.FillWho(tbl, "Products", "Id", "AddedBy", "EditedInfo");
                 // سعر الشراء بالليرة (للعرض فقط): يُحسب من سعر الشراء والعملة وسعر الصرف الحالي، ويتحدّث فور تعديلهما
                 if (!tbl.Columns.Contains("CostSyp")) tbl.Columns.Add("CostSyp", typeof(double));
                 tbl.Columns["CostSyp"].Expression = "IIF(IsNull(CostCurrency,'SYP')='USD', IsNull(CostPrice,0)*" + Db.Rate.ToString(Inv) + ", IsNull(CostPrice,0))";
@@ -645,7 +654,7 @@ namespace ShopManager
                 { "CostPrice", "سعر الشراء" }, { "CostCurrency", "عملة الشراء" }, { "Margin", "نسبة الربح (0.15=15%، -1 ثابت)" },
                 { "SellPrice", "سعر البيع (ل.س)" }, { "Stock", "المخزون" }, { "MinStock", "الحد الأدنى" },
                 { "ProdDate", "تاريخ الإنتاج" }, { "ExpiryDate", "تاريخ الانتهاء" }, { "GroupName", "الصنف الرئيسي" },
-                { "CostSyp", "سعر الشراء (ل.س)" }
+                { "CostSyp", "سعر الشراء (ل.س)" }, { "AddedBy", "أضافه" }, { "EditedInfo", "آخر تعديل" }
             };
             foreach (var kv in heads) if (grid.Columns[kv.Key] != null) grid.Columns[kv.Key].HeaderText = kv.Value;
             SetupCurrencyColumn();
@@ -657,6 +666,12 @@ namespace ShopManager
             cs.DefaultCellStyle.ForeColor = Color.FromArgb(0, 90, 60);
             cs.ToolTipText = "سعر الشراء بالليرة السورية: للأصناف المسعّرة بالدولار = سعر الشراء × سعر الصرف (" + Db.Rate.ToString("0.##", Inv) + ")";
             grid.Columns["Id"].ReadOnly = true;
+            foreach (var wc in WhoCols)
+            {
+                grid.Columns[wc].ReadOnly = true;
+                grid.Columns[wc].DefaultCellStyle.ForeColor = Color.DimGray;
+                grid.Columns[wc].FillWeight = 85;
+            }
             grid.Columns["GroupId"].Visible = false;
             grid.Columns["GroupName"].ReadOnly = true;
             grid.Columns["GroupName"].FillWeight = 110;
@@ -692,11 +707,14 @@ namespace ShopManager
             return set;
         }
 
+        /// <summary>عمودا "أضافه" و"آخر تعديل": مخفيان افتراضياً، ويُحفظ إظهارهما بعلامة "!اسم" في نفس الإعداد.</summary>
+        static readonly string[] WhoCols = { "AddedBy", "EditedInfo" };
+
         void ApplyHiddenColumns()
         {
             var hidden = LoadHiddenColumns();
             foreach (DataGridViewColumn c in grid.Columns)
-                if (Hideable(c)) c.Visible = !hidden.Contains(c.Name);
+                if (Hideable(c)) c.Visible = WhoCols.Contains(c.Name) ? hidden.Contains("!" + c.Name) : !hidden.Contains(c.Name);
         }
 
         void SetColumnVisible(string name, bool visible)
@@ -711,7 +729,12 @@ namespace ShopManager
             }
             col.Visible = visible;
             var hidden = new List<string>();
-            foreach (DataGridViewColumn c in grid.Columns) if (Hideable(c) && !c.Visible) hidden.Add(c.Name);
+            foreach (DataGridViewColumn c in grid.Columns)
+            {
+                if (!Hideable(c)) continue;
+                if (WhoCols.Contains(c.Name)) { if (c.Visible) hidden.Add("!" + c.Name); }
+                else if (!c.Visible) hidden.Add(c.Name);
+            }
             Db.Set(HiddenColsKey, string.Join(",", hidden));
         }
 

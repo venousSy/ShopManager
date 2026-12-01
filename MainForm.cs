@@ -53,6 +53,7 @@ namespace ShopManager
             AddBtn(panel, "التقارير والأرباح  (F6)", Color.FromArgb(0, 110, 110), Perm.Profits, Keys.F6, () => Open(new ReportsForm()));
             AddBtn(panel, "الإعدادات  (F7)", Color.FromArgb(80, 80, 80), Perm.Admin, Keys.F7, () => Open(new SettingsForm()));
             AddBtn(panel, "سجل الورديات", Color.FromArgb(100, 40, 90), Perm.Profits, Keys.None, () => Open(new ShiftsLogForm()));
+            AddBtn(panel, "سجل التعديلات", Color.FromArgb(70, 70, 110), Perm.Audit, Keys.None, () => Open(new AuditLogForm()));
             bool sync = SyncConfig.Load().Enabled;
             if (sync) AddBtn(panel, "تقرير الاستلام", Color.FromArgb(30, 100, 90), null, Keys.None, () => Open(new HandoverReportForm()));
             AddBtn(panel, sync ? "إغلاق الوردية وتسليم" : "إغلاق الوردية", Color.FromArgb(150, 30, 60), null, Keys.None, () =>

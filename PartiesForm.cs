@@ -55,6 +55,8 @@ namespace ShopManager
             bar.Controls.Add(Btn("كشف حساب", (a, b) => Statement()));
             if (cust) bar.Controls.Add(Btn("فواتير الدين", (a, b) => DebtInvoices()));
             bar.Controls.Add(UndoStack.MakeButton(DoUndo));
+            if (Session.Can(Perm.Audit))
+                bar.Controls.Add(Btn("سجل التعديلات", (a, b) => { int aid; string an; if (Current(out aid, out an)) AuditLogForm.Open(this, table, aid, an); }));
             KeyDown += (a, b) => { if (b.Control && b.KeyCode == Keys.Z && !(ActiveControl is TextBox)) { b.Handled = true; DoUndo(); } };
 
             var bottom = new Panel { Dock = DockStyle.Bottom, Height = 44 };
@@ -86,6 +88,7 @@ namespace ShopManager
         void Reload()
         {
             tbl = Db.Query(Sql.PartyBalances(cust));
+            Audit.FillWho(tbl, table, "Id", "أضافه", "آخر تعديل");
             grid.DataSource = tbl;
             ApplyFilter();
             FormatGrid();

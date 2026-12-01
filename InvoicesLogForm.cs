@@ -21,15 +21,17 @@ namespace ShopManager
 
         const string SalesSql =
             "SELECT s.Id AS \"رقم الفاتورة\", substr(s.Date,1,16) AS \"التاريخ\", IFNULL(c.Name,'نقدي') AS \"الزبون\", IFNULL(s.PrevBalance,0) AS \"الرصيد السابق\", " +
-            "s.Total AS \"المجموع\", s.Discount AS \"الخصم\", s.Net AS \"الصافي\", s.Paid AS \"المدفوع\", s.Remaining AS \"المتبقي\", IFNULL(u.Name,'') AS \"المستخدم\" " +
-            "FROM Sales s LEFT JOIN Customers c ON c.Id=s.CustomerId LEFT JOIN Users u ON u.Id=s.UserId " +
+            "s.Total AS \"المجموع\", s.Discount AS \"الخصم\", s.Net AS \"الصافي\", s.Paid AS \"المدفوع\", s.Remaining AS \"المتبقي\", IFNULL(u.Name,'') AS \"المستخدم\", " +
+            "TRIM(IFNULL(eu.Name,'') || ' ' || IFNULL(substr(s.EditedAt,1,16),'')) AS \"آخر تعديل\" " +
+            "FROM Sales s LEFT JOIN Customers c ON c.Id=s.CustomerId LEFT JOIN Users u ON u.Id=s.UserId LEFT JOIN Users eu ON eu.Id=s.EditedBy " +
             "WHERE substr(s.Date,1,10) BETWEEN @p0 AND @p1 AND (CAST(s.Id AS TEXT) LIKE @p2 OR IFNULL(c.Name,'نقدي') LIKE @p2) " +
             "ORDER BY s.Id DESC";
 
         const string PurchSql =
             "SELECT p.Id AS \"رقم\", substr(p.Date,1,16) AS \"التاريخ\", IFNULL(s.Name,'-') AS \"المورد\", IFNULL(p.InvoiceNo,'') AS \"رقم فاتورة المورد\", " +
-            "IFNULL(p.Currency,'SYP') AS \"العملة\", p.Total AS \"المجموع\", p.Discount AS \"الخصم\", p.Net AS \"الصافي\", p.Paid AS \"المدفوع\", p.Remaining AS \"المتبقي\", IFNULL(u.Name,'') AS \"المستخدم\" " +
-            "FROM Purchases p LEFT JOIN Suppliers s ON s.Id=p.SupplierId LEFT JOIN Users u ON u.Id=p.UserId " +
+            "IFNULL(p.Currency,'SYP') AS \"العملة\", p.Total AS \"المجموع\", p.Discount AS \"الخصم\", p.Net AS \"الصافي\", p.Paid AS \"المدفوع\", p.Remaining AS \"المتبقي\", IFNULL(u.Name,'') AS \"المستخدم\", " +
+            "TRIM(IFNULL(eu.Name,'') || ' ' || IFNULL(substr(p.EditedAt,1,16),'')) AS \"آخر تعديل\" " +
+            "FROM Purchases p LEFT JOIN Suppliers s ON s.Id=p.SupplierId LEFT JOIN Users u ON u.Id=p.UserId LEFT JOIN Users eu ON eu.Id=p.EditedBy " +
             "WHERE substr(p.Date,1,10) BETWEEN @p0 AND @p1 AND (CAST(p.Id AS TEXT) LIKE @p2 OR IFNULL(s.Name,'') LIKE @p2 OR IFNULL(p.InvoiceNo,'') LIKE @p2) " +
             "ORDER BY p.Id DESC";
 
@@ -72,6 +74,12 @@ namespace ShopManager
             if (canReturn) bar.Controls.Add(Btn("مرتجع من الفاتورة", (a, b) => OpenReturn()));
             if (canEdit) bar.Controls.Add(Btn("إلغاء الفاتورة", (a, b) => CancelInvoice()));
             if (canEdit) bar.Controls.Add(UndoStack.MakeButton(DoUndo));
+            if (Session.Can(Perm.Audit))
+                bar.Controls.Add(Btn("سجل التعديلات", (a, b) =>
+                {
+                    int aid; if (!CurrentId(out aid)) return;
+                    AuditLogForm.Open(this, sales ? "Sales" : "Purchases", aid, Convert.ToString(grid.CurrentRow.Cells[sales ? "الزبون" : "المورد"].Value));
+                }));
 
             var bottom = new Panel { Dock = DockStyle.Bottom, Height = 46 };
             lblTotal.Dock = DockStyle.Fill;

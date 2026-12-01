@@ -38,7 +38,11 @@ namespace ShopManager
         DateTime lastToggle = DateTime.MinValue;
 
         /// <summary>سطر من الكشف. Key ثابت: S رقم فاتورة، P دفعة، R مرتجع، O رصيد افتتاحي، L سطر من الدفتر القديم.</summary>
-        class Line { public long Inv; public string Key = "", Date = "", Text = "", Cur = "SYP"; public double Debit, Credit, RunUsd, RunSyp; public bool Cash; }
+        class Line { public long Inv; public string Key = "", Date = "", Text = "", Cur = "SYP", User = ""; public double Debit, Credit, RunUsd, RunSyp; public bool Cash; }
+
+        /// <summary>اسم من سجّل الحركة (عمود "بواسطة"). الدفتر القديم المستورد بلا مستخدم.</summary>
+        static string UserOf(string table) { return "IFNULL((SELECT Name FROM Users WHERE Id=" + table + ".UserId),'')"; }
+        const string CUser = "بواسطة";
         class Fold { public long Id; public int A, B; }   // A..B: مواقع أول وآخر سطر في القائمة الكاملة
 
         List<Line> all = new List<Line>();
@@ -143,14 +147,14 @@ namespace ShopManager
         {
             string sql = cust
                 ? "SELECT Date AS d, 'فاتورة بيع رقم ' || Id AS t, 'SYP' AS cur, Net AS debit, Paid AS credit, Id + 0 AS inv, 1 AS g, 0 AS s, 'S' || Id AS k, " +
-                  "CASE WHEN ABS(IFNULL(Net,0) - IFNULL(Paid,0)) <= 0.0001 THEN 1 ELSE 0 END AS cash FROM Sales WHERE CustomerId=@p0 " +
-                  "UNION ALL SELECT Date, 'دفعة ' || IFNULL(Note,''), 'SYP', 0, Amount, 0, 1, 0, 'P' || Id, 0 FROM Payments WHERE PartyType='C' AND PartyId=@p0 " +
-                  "UNION ALL SELECT Date, 'مرتجع من فاتورة رقم ' || SaleId, 'SYP', 0, DebtReduction, SaleId, 1, 0, 'R' || Id, 0 FROM SaleReturns WHERE CustomerId=@p0 AND DebtReduction>0 " +
-                  "UNION ALL SELECT IFNULL(OpeningDate,''), 'رصيد سابق (مستورد من الدفتر القديم)', 'SYP', OpeningBalance, 0, 0, 0, -1, 'O', 0 FROM Customers WHERE Id=@p0 AND IFNULL(OpeningBalance,0)<>0 " +
-                  "UNION ALL SELECT IFNULL(Date,''), IFNULL(Note,''), 'SYP', IFNULL(Debit,0), IFNULL(Credit,0), -1, 0, Seq, 'L' || Id, 0 FROM CustomerLedger WHERE CustomerId=@p0 ORDER BY g, s, d"
-                : "SELECT Date AS d, 'فاتورة مشتريات ' || IFNULL(InvoiceNo,'') AS t, IFNULL(Currency,'SYP') AS cur, Net AS debit, Paid AS credit, Id + 0 AS inv, '' AS k, 0 AS cash FROM Purchases WHERE SupplierId=@p0 " +
-                  "UNION ALL SELECT Date, 'دفعة ' || IFNULL(Note,''), IFNULL(Currency,'SYP'), 0, Amount, 0, '', 0 FROM Payments WHERE PartyType='S' AND PartyId=@p0 " +
-                  "UNION ALL SELECT Date, 'مرتجع من فاتورة مشتريات رقم ' || PurchaseId, IFNULL(Currency,'SYP'), 0, DebtReduction, PurchaseId, '', 0 FROM PurchaseReturns WHERE SupplierId=@p0 AND DebtReduction>0 ORDER BY d";
+                  "CASE WHEN ABS(IFNULL(Net,0) - IFNULL(Paid,0)) <= 0.0001 THEN 1 ELSE 0 END AS cash, " + UserOf("Sales") + " AS un FROM Sales WHERE CustomerId=@p0 " +
+                  "UNION ALL SELECT Date, 'دفعة ' || IFNULL(Note,''), 'SYP', 0, Amount, 0, 1, 0, 'P' || Id, 0, " + UserOf("Payments") + " FROM Payments WHERE PartyType='C' AND PartyId=@p0 " +
+                  "UNION ALL SELECT Date, 'مرتجع من فاتورة رقم ' || SaleId, 'SYP', 0, DebtReduction, SaleId, 1, 0, 'R' || Id, 0, " + UserOf("SaleReturns") + " FROM SaleReturns WHERE CustomerId=@p0 AND DebtReduction>0 " +
+                  "UNION ALL SELECT IFNULL(OpeningDate,''), 'رصيد سابق (مستورد من الدفتر القديم)', 'SYP', OpeningBalance, 0, 0, 0, -1, 'O', 0, '' FROM Customers WHERE Id=@p0 AND IFNULL(OpeningBalance,0)<>0 " +
+                  "UNION ALL SELECT IFNULL(Date,''), IFNULL(Note,''), 'SYP', IFNULL(Debit,0), IFNULL(Credit,0), -1, 0, Seq, 'L' || Id, 0, " + UserOf("CustomerLedger") + " FROM CustomerLedger WHERE CustomerId=@p0 ORDER BY g, s, d"
+                : "SELECT Date AS d, 'فاتورة مشتريات ' || IFNULL(InvoiceNo,'') AS t, IFNULL(Currency,'SYP') AS cur, Net AS debit, Paid AS credit, Id + 0 AS inv, '' AS k, 0 AS cash, " + UserOf("Purchases") + " AS un FROM Purchases WHERE SupplierId=@p0 " +
+                  "UNION ALL SELECT Date, 'دفعة ' || IFNULL(Note,''), IFNULL(Currency,'SYP'), 0, Amount, 0, '', 0, " + UserOf("Payments") + " FROM Payments WHERE PartyType='S' AND PartyId=@p0 " +
+                  "UNION ALL SELECT Date, 'مرتجع من فاتورة مشتريات رقم ' || PurchaseId, IFNULL(Currency,'SYP'), 0, DebtReduction, PurchaseId, '', 0, " + UserOf("PurchaseReturns") + " FROM PurchaseReturns WHERE SupplierId=@p0 AND DebtReduction>0 ORDER BY d";
             all = new List<Line>();
             indexOf = new Dictionary<string, int>();
             double runUsd = 0, runSyp = 0;
@@ -159,7 +163,8 @@ namespace ShopManager
                 var l = new Line
                 {
                     Inv = Convert.ToInt64(r["inv"]), Key = Convert.ToString(r["k"]), Text = Convert.ToString(r["t"]),
-                    Cur = Convert.ToString(r["cur"]), Debit = Db.D(r["debit"]), Credit = Db.D(r["credit"]), Cash = Db.D(r["cash"]) == 1
+                    Cur = Convert.ToString(r["cur"]), Debit = Db.D(r["debit"]), Credit = Db.D(r["credit"]), Cash = Db.D(r["cash"]) == 1,
+                    User = Convert.ToString(r["un"])
                 };
                 if (l.Cur == "USD") runUsd += l.Debit - l.Credit; else runSyp += l.Debit - l.Credit;
                 l.RunUsd = runUsd; l.RunSyp = runSyp;
@@ -203,14 +208,20 @@ namespace ShopManager
                 t.Columns.Add(CKey, typeof(string));
                 t.Columns.Add(CImg, typeof(string));
                 t.Columns.Add(CIn, typeof(int));
+                t.Columns.Add(CUser, typeof(string));
                 LoadFolds();
                 BuildCustomerRows(t);
             }
             else
+            {
+                t.Columns.Add(CUser, typeof(string));
                 foreach (var l in all)
-                    t.Rows.Add(l.Inv, l.Date, l.Text, l.Cur == "USD" ? "$" : "ل.س", l.Debit, l.Credit, l.RunUsd, l.RunSyp);
+                    t.Rows.Add(l.Inv, l.Date, l.Text, l.Cur == "USD" ? "$" : "ل.س", l.Debit, l.Credit, l.RunUsd, l.RunSyp, l.User);
+            }
 
             grid.DataSource = t;
+            grid.Columns[CUser].FillWeight = 60;
+            grid.Columns[CUser].DefaultCellStyle.ForeColor = Color.DimGray;
             foreach (DataGridViewColumn c in grid.Columns)
             {
                 c.SortMode = DataGridViewColumnSortMode.NotSortable;   // الترتيب يكسر الرصيد التراكمي وأسطر الطي
@@ -279,7 +290,7 @@ namespace ShopManager
 
         static void AddLine(DataTable t, Line l, bool inFold)
         {
-            t.Rows.Add(l.Inv, l.Date, l.Text, "ل.س", l.Debit, l.Credit, l.RunSyp, l.Key, "", inFold ? 1 : 0);
+            t.Rows.Add(l.Inv, l.Date, l.Text, "ل.س", l.Debit, l.Credit, l.RunSyp, l.Key, "", inFold ? 1 : 0, l.User);
         }
 
         /// <summary>سطر طيّ: عدد الحركات ومن أي تاريخ لأي تاريخ ومجموع الدين والواصل. مطوياً: رصيده = الرصيد بعد آخر سطر فيه.</summary>
@@ -445,6 +456,15 @@ namespace ShopManager
             {
                 var hint = new ToolStripMenuItem("حدّد سطرين أو أكثر أولاً لطيّها") { Enabled = false };
                 menu.Items.Add(hint);
+            }
+            // سجل التعديلات للسطر الحالي: S فاتورة، P دفعة، R مرتجع، L سطر الدفتر القديم، O الرصيد الافتتاحي (سجل الزبون)
+            if (Session.Can(Perm.Audit) && cur.Length > 0 && "SPRLO".IndexOf(cur[0]) >= 0 && !cur.StartsWith(FoldPrefix))
+            {
+                string tbl = cur[0] == 'S' ? "Sales" : cur[0] == 'P' ? "Payments" : cur[0] == 'R' ? "SaleReturns" : cur[0] == 'L' ? "CustomerLedger" : "Customers";
+                string key = cur[0] == 'O' ? id.ToString(System.Globalization.CultureInfo.InvariantCulture) : cur.Substring(1);
+                var au = new ToolStripMenuItem("سجل التعديلات لهذا السطر");
+                au.Click += (a, b) => AuditLogForm.Open(this, tbl, key, name);
+                menu.Items.Add(au);
             }
             menu.Items.Add(new ToolStripSeparator());
             var wa = new ToolStripMenuItem("إرسال الكشف على واتساب");

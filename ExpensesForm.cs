@@ -40,6 +40,17 @@ namespace ShopManager
             bar.Controls.Add(btnSave);
             bar.Controls.Add(btnDel);
             bar.Controls.Add(UndoStack.MakeButton(DoUndo));
+            if (Session.Can(Perm.Audit))
+            {
+                var btnAud = new Button { Text = "سجل التعديلات", AutoSize = true, Margin = new Padding(6, 8, 4, 0) };
+                btnAud.Click += (a, b) =>
+                {
+                    var r = grid.CurrentRow?.DataBoundItem as DataRowView;
+                    if (r == null || r.Row.RowState == DataRowState.Added || r.Row["Id"] is DBNull) { UI.Warn(this, "اختر مصروفاً محفوظاً أولاً."); return; }
+                    AuditLogForm.Open(this, "Expenses", r.Row["Id"], Convert.ToString(r.Row["Description"]));
+                };
+                bar.Controls.Add(btnAud);
+            }
             lblTotal.AutoSize = true;
             lblTotal.Margin = new Padding(20, 14, 4, 0);
             lblTotal.Font = new Font("Segoe UI", 11, FontStyle.Bold);
@@ -102,10 +113,19 @@ namespace ShopManager
         void Reload()
         {
             suspend = true;
-            try { tbl.Clear(); ad.Fill(tbl); }
+            try
+            {
+                tbl.Clear(); ad.Fill(tbl);
+                // للعرض فقط (ليسا في استعلام الحفظ): من أضاف المصروف ومن عدّله آخر مرة
+                Audit.FillWho(tbl, "Expenses", "Id", "أضافه", "آخر تعديل");
+                tbl.AcceptChanges();
+            }
             finally { suspend = false; }
             grid.DataSource = tbl;
             grid.Columns["Id"].Visible = false;
+            grid.Columns["أضافه"].ReadOnly = true;
+            grid.Columns["آخر تعديل"].ReadOnly = true;
+            grid.Columns["أضافه"].DefaultCellStyle.ForeColor = grid.Columns["آخر تعديل"].DefaultCellStyle.ForeColor = Color.DimGray;
             grid.Columns["Date"].HeaderText = "التاريخ";
             grid.Columns["Description"].HeaderText = "البيان";
             grid.Columns["Category"].HeaderText = "النوع (إيجار/كهرباء/رواتب...)";
