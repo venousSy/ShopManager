@@ -39,6 +39,8 @@ namespace ShopManager
 
         /// <summary>استُلمت نسخة جديدة من الجهاز الآخر عند هذا التشغيل: تفتح الشاشة الرئيسية تقرير الاستلام.</summary>
         public static bool JustReceived;
+        /// <summary>حدث الاستلام لسجل التعديلات: [اسم الحدث، التفاصيل]، أو null إن لم يُستلم ملف جديد.</summary>
+        public static string[] ReceiveNote;
 
         /// <summary>يبدأ وردية جديدة: يسجّل آخر رقم في كل جدول، فكل ما بعده يُحسب على هذه الوردية.</summary>
         public static void Begin(SyncConfig cfg)
@@ -124,6 +126,7 @@ namespace ShopManager
         {
             var h = cfg.Handover();
             bool force = false;
+            string forcedFrom = null;
             while (true)
             {
                 var r = h.CheckOut(force);
@@ -133,6 +136,13 @@ namespace ShopManager
                         if (r.ConflictFile != null)
                             UI.Warn(top, "تم الاستلام بالقوة سابقاً من هذا الجهاز أو غيره، وكانت عندك تعديلات لم تُسلَّم.\nحُفظت في:\n" + r.ConflictFile + "\nراجعها مع صاحب المحل.");
                         if (r.Downloaded) { var s = h.LoadState(); s.ShiftStart = null; h.SaveState(s); JustReceived = true; }   // نسخة جديدة ← وردية جديدة + تقرير الاستلام
+                        // يُكتب في سجل التعديلات بعد فتح الملف المستلَم (Program بعد Audit.StartSession)
+                        if (r.Downloaded || force)
+                            ReceiveNote = new[] { force ? "استلام البيانات بالقوة" : "استلام البيانات",
+                                "النسخة رقم " + (r.Ticket != null ? r.Ticket.Version.ToString() : "?") +
+                                (r.Ticket != null && !string.IsNullOrEmpty(r.Ticket.LastBy) ? " سلّمها جهاز " + r.Ticket.LastBy + " في " + r.Ticket.LastAt : "") +
+                                (force && forcedFrom != null ? "؛ كانت مستلَمة على جهاز " + forcedFrom + " ولم يُسلّمها" : "") +
+                                (r.ConflictFile != null ? "؛ حُفظت نسخة تعارض: " + r.ConflictFile : "") };
                         return true;
                     case ShopManager.Handover.Status.NotInitialized:
                         if (!UI.Confirm(top, "المجلد المشترك فارغ:\n" + cfg.Folder + "\n\nهل ترفع بيانات هذا الجهاز لتصبح النسخة المشتركة؟\n(افعل هذا على جهاز واحد فقط، أول مرة.)")) return false;
@@ -143,7 +153,7 @@ namespace ShopManager
                         if (!UI.Confirm(top, "ملف البيانات مستلَم الآن على جهاز \"" + r.Ticket.Holder + "\" منذ " + r.Ticket.HolderSince + " ولم يُسلَّم بعد.\n\n" +
                                               "الأفضل: اطلب منه (إغلاق الوردية وتسليم)، ثم انتظر دقيقة لتصل المزامنة وأعد فتح البرنامج.\n\n" +
                                               "هل تريد الاستلام بالقوة؟ ما لم يُسلّمه الجهاز الآخر لن يدخل في بياناتك، وسيُحفظ عنده كنسخة تعارض.")) return false;
-                        force = true; continue;
+                        force = true; forcedFrom = r.Ticket.Holder; continue;
                     case ShopManager.Handover.Status.SyncIncomplete:
                         if (UI.Confirm(top, "المزامنة لم تكتمل بعد: ملف البيانات في المجلد المشترك لا يطابق آخر تسليم.\nتأكد من اتصال الإنترنت وأن برنامج المزامنة (Google Drive / OneDrive) يعمل.\n\nإعادة المحاولة الآن؟")) continue;
                         return false;
@@ -183,6 +193,12 @@ namespace ShopManager
                 }
             }
             Record(cfg, r, counted);
+            // قبل رفع الملف، كي يصل الحدث إلى الجهاز الآخر مع البيانات
+            Audit.Event(cfg.Enabled ? "إغلاق الوردية وتسليم" : "إغلاق الوردية",
+                "بداية الوردية: " + r.Start + "، فواتير البيع: " + r.Invoices + "، صافي المبيعات: " + Audit.M(r.NetSales) +
+                "، المتوقع بالصندوق: " + Audit.M(r.ExpectedCash) +
+                (counted.HasValue ? "، المعدود: " + Audit.M(counted.Value) + "، الفرق: " + Audit.M(counted.Value - r.ExpectedCash) : "، لم يُعَدّ الصندوق"),
+                "Shifts", null, cfg.Machine);
             if (!cfg.Enabled)
             {
                 Begin(cfg);

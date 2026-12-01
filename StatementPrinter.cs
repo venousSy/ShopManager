@@ -34,6 +34,7 @@ namespace ShopManager
             }
 
             var doc = new PrintDocument { DocumentName = "كشف حساب " + customer };
+            Audit.WhenPrinted(doc, "طباعة كشف حساب", "كشف حساب " + customer + "، الرصيد " + Audit.M(balance) + " ل.س، " + list.Count + " سطر", "Customers", null, customer);
             string printer = Db.Get("receipt_printer", "");
             if (printer != "")
             {

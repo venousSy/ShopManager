@@ -240,7 +240,10 @@ namespace ShopManager
             if (st.Count == 0) return null;
             var e = st.Peek();
             using (Audit.Scope("تراجع: " + e.Key))
+            {
                 e.Value();      // إن فشل التراجع يبقى في المكدّس ليمكن إعادة المحاولة بعد إصلاح السبب
+                Audit.Event("تراجع", "تراجع عن: " + e.Key);
+            }
             st.Pop();
             return e.Key;
         }

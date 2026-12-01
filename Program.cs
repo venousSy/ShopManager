@@ -27,13 +27,18 @@ namespace ShopManager
             Audit.StartSession(SyncConfig.Load().Machine);       // سجل التعديلات: الجهاز، ولا مستخدم قبل الدخول
             using (Audit.Scope("صيانة تلقائية عند التشغيل"))
                 Db.Init();
+            if (Shift.ReceiveNote != null) Audit.Event(Shift.ReceiveNote[0], Shift.ReceiveNote[1], "Shifts", null, SyncConfig.Load().Machine);
             Shift.EnsureStarted(SyncConfig.Load());
             try
             {
                 if (!LoginForm.Run()) return;                    // اسم المستخدم + رمز من 4 أرقام
                 Application.Run(new MainForm());
             }
-            finally { Audit.EndSession(); }                      // ما يُعدَّل على الملف بعد الإغلاق = "خارج البرنامج"
+            finally
+            {
+                if (Session.User != null) Audit.Event("خروج", "أُغلق البرنامج");
+                Audit.EndSession();                              // ما يُعدَّل على الملف بعد الإغلاق = "خارج البرنامج"
+            }
         }
 
         /// <summary>يسجّل الخطأ في errors.log بجانب البرنامج ويعرض موضعه بدقة، دون إغلاق البرنامج.</summary>

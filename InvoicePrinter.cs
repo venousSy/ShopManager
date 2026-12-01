@@ -21,6 +21,16 @@ namespace ShopManager
             public string PriceHeader = "السعر";
             public List<string[]> Rows = new List<string[]>();     // الصنف، الكمية، السعر، المجموع
             public List<Total> Totals = new List<Total>();
+            // سجل التعديلات: الطباعة على الورق تُسجَّل، إلا الطباعة التلقائية عند حفظ الفاتورة (Auto)
+            public string AuditTbl, AuditParty = ""; public int AuditKey; public bool Auto;
+
+            public void Audit(System.Drawing.Printing.PrintDocument doc)
+            {
+                if (AuditTbl == null || Auto) return;
+                bool s = AuditTbl == "Sales";
+                ShopManager.Audit.WhenPrinted(doc, "إعادة طباعة فاتورة " + (s ? "بيع " : "مشتريات ") + AuditKey,
+                    (s ? "الزبون: " : "المورد: ") + (AuditParty == "" ? "—" : AuditParty), AuditTbl, AuditKey, AuditParty);
+            }
         }
 
         static string DateText(object v)
@@ -29,18 +39,19 @@ namespace ShopManager
             return DateTime.TryParse(Convert.ToString(v), out dt) ? dt.ToString("yyyy-MM-dd HH:mm") : Convert.ToString(v);
         }
 
-        public static void ShowSale(int saleId)
+        /// <param name="auto">الطباعة الأولى عند حفظ الفاتورة: لا تُسجَّل كإعادة طباعة.</param>
+        public static void ShowSale(int saleId, bool auto = false)
         {
-            BuildSale(saleId, m => { if (ReceiptMode) PrintReceipt(m, false); else Print(m); });
+            BuildSale(saleId, m => { m.Auto = auto; if (ReceiptMode) PrintReceipt(m, false); else Print(m); });
         }
 
         /// <summary>طباعة إيصال 80mm فورية لكل فاتورة بيع تُحفظ (مفعّلة افتراضياً، تُطفأ من الإعدادات).</summary>
         public static bool AutoPrint { get { return Db.Get("auto_print", "1") == "1"; } }
 
         /// <summary>يطبع إيصال 80mm مباشرة على طابعة الإيصالات، بلا معاينة وبغض النظر عن نوع الطباعة المختار.</summary>
-        public static void PrintSaleReceipt(int saleId)
+        public static void PrintSaleReceipt(int saleId, bool auto = false)
         {
-            BuildSale(saleId, m => PrintReceipt(m, false));
+            BuildSale(saleId, m => { m.Auto = auto; PrintReceipt(m, false); });
         }
 
         static void BuildSale(int saleId, Action<Model> output)
@@ -57,6 +68,7 @@ namespace ShopManager
             m.Number = Convert.ToString(head["Id"]);
             m.Date = DateText(head["Date"]);
             m.Party = cust == "" ? "نقدي" : cust;
+            m.AuditTbl = "Sales"; m.AuditKey = saleId; m.AuditParty = m.Party;
             m.Cashier = Convert.ToString(head["UName"]);
             m.RightLines.Add("رقم الفاتورة: " + head["Id"]);
             m.RightLines.Add("الزبون: " + m.Party);
@@ -143,6 +155,7 @@ namespace ShopManager
             var m = new Model { Title = "فاتورة مشتريات", PriceHeader = "سعر الشراء" };
             m.RightLines.Add("رقم الفاتورة: " + head["Id"]);
             string sup = Convert.ToString(head["SName"]);
+            m.AuditTbl = "Purchases"; m.AuditKey = purId; m.AuditParty = sup;
             m.RightLines.Add("المورد: " + (sup == "" ? "-" : sup));
             string theirNo = Convert.ToString(head["InvoiceNo"]);
             if (theirNo != "") m.RightLines.Add("فاتورة المورد رقم: " + theirNo);
@@ -168,6 +181,7 @@ namespace ShopManager
             int idx = 0;
 
             var doc = new PrintDocument();
+            m.Audit(doc);
             doc.BeginPrint += (a, b) => { idx = 0; };
             doc.PrintPage += (a, e) =>
             {
@@ -253,6 +267,7 @@ namespace ShopManager
             }
 
             var doc = new PrintDocument { DocumentName = m.Title };
+            m.Audit(doc);
             string printer = Db.Get("receipt_printer", "");
             if (printer != "")
             {

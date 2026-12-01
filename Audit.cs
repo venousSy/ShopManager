@@ -259,6 +259,109 @@ namespace ShopManager
 
         static string NewOpId() { return Guid.NewGuid().ToString("N").Substring(0, 12); }
 
+        // ---------------- الأحداث (Action = 'E') ----------------
+        // ما لا يغيّر سطراً في الجداول، أو تغييره غير مقروء وحده: الدخول، الطباعة، واتساب، التصدير، الورديات،
+        // ملخص تعديل الفاتورة، الموافقات. Op = اسم الحدث، Changes = {"msg": "..."}. داخل عملية يأخذ رقمها فيُعرض معها.
+
+        static string EventSql
+        {
+            get
+            {
+                return "INSERT INTO AuditLog(At,UserId,Machine,Screen,OpId,Op,Tbl,RowKey,Label,Action,Changes) VALUES(" +
+                       NowExpr + "," + UserExpr + "," + Setting(KMachine) + "," + Setting(KScreen) + ",IFNULL(" + Setting(KOpId) + ",@p0),@p1,@p2,@p3,@p4,'E',json_object('msg',@p5))";
+            }
+        }
+
+        static object[] EventArgs(string op, string msg, string tbl, object key, string label)
+        {
+            return new object[] { NewOpId(), op, tbl ?? "App", key == null ? null : Convert.ToString(key, System.Globalization.CultureInfo.InvariantCulture), label, msg ?? "" };
+        }
+
+        /// <summary>حدث مستقل. لا يرمي خطأ أبداً: فشل التسجيل لا يجوز أن يوقف العمل.</summary>
+        public static void Event(string op, string msg, string tbl = "App", object key = null, string label = null)
+        {
+            try { Db.Exec(EventSql, EventArgs(op, msg, tbl, key, label)); }
+            catch (Exception ex) { LogError(ex); }
+        }
+
+        /// <summary>حدث داخل معاملة: يُحفظ معها أو يُلغى معها.</summary>
+        public static void EventTx(SQLiteConnection c, SQLiteTransaction tx, string op, string msg, string tbl = "App", object key = null, string label = null)
+        {
+            try { Db.ExecTx(c, tx, EventSql, EventArgs(op, msg, tbl, key, label)); }
+            catch (Exception ex) { LogError(ex); }
+        }
+
+        /// <summary>يسجّل الطباعة على الورق فقط (لا المعاينة)، ويشمل زر الطباعة داخل نافذة المعاينة.</summary>
+        public static void WhenPrinted(System.Drawing.Printing.PrintDocument doc, string op, string msg, string tbl = "App", object key = null, string label = null)
+        {
+            doc.EndPrint += (s, e) =>
+            {
+                if (e.PrintAction == System.Drawing.Printing.PrintAction.PrintToPrinter && !e.Cancel)
+                    Event(op, msg + " — على الطابعة: " + doc.PrinterSettings.PrinterName, tbl, key, label);
+            };
+        }
+
+        static void LogError(Exception ex)
+        {
+            try
+            {
+                System.IO.File.AppendAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "errors.log"),
+                    Clock.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [audit event]\r\n" + ex + "\r\n\r\n");
+            }
+            catch { }
+        }
+
+        // ---------------- صياغة الملخصات ----------------
+        static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
+        public static string Q(double v) { return v.ToString("0.##", Inv); }
+        public static string M(double v) { return v.ToString("#,0.##", Inv); }
+
+        /// <summary>سطر فاتورة للمقارنة: المفتاح يجمع أسطر الصنف نفسه (والهدية منفصلة).</summary>
+        public sealed class DocLine { public string Key, Name; public double Qty, Price; }
+
+        /// <summary>الفرق بين أسطر فاتورة قبل التعديل وبعده، بصياغة مقروءة. فارغ إن لم يتغيّر شيء.</summary>
+        public static List<string> DiffLines(IEnumerable<DocLine> before, IEnumerable<DocLine> after)
+        {
+            Func<IEnumerable<DocLine>, Dictionary<string, DocLine>> group = ls =>
+            {
+                var d = new Dictionary<string, DocLine>();
+                foreach (var l in ls)
+                {
+                    DocLine x;
+                    if (d.TryGetValue(l.Key, out x)) { x.Qty += l.Qty; x.Price = l.Price; }
+                    else d[l.Key] = new DocLine { Key = l.Key, Name = l.Name, Qty = l.Qty, Price = l.Price };
+                }
+                return d;
+            };
+            var b = group(before); var a = group(after);
+            var outp = new List<string>();
+            foreach (var kv in a)
+                if (!b.ContainsKey(kv.Key))
+                    outp.Add("أُضيف: " + kv.Value.Name + " × " + Q(kv.Value.Qty) + " بسعر " + M(kv.Value.Price));
+            foreach (var kv in b)
+            {
+                DocLine n;
+                if (!a.TryGetValue(kv.Key, out n)) { outp.Add("حُذف: " + kv.Value.Name + " × " + Q(kv.Value.Qty) + " بسعر " + M(kv.Value.Price)); continue; }
+                var parts = new List<string>();
+                if (Math.Abs(kv.Value.Qty - n.Qty) > 1e-9) parts.Add("الكمية " + Q(kv.Value.Qty) + " ← " + Q(n.Qty));
+                if (Math.Abs(kv.Value.Price - n.Price) > 1e-6) parts.Add("السعر " + M(kv.Value.Price) + " ← " + M(n.Price));
+                if (parts.Count > 0) outp.Add(kv.Value.Name + ": " + string.Join("، ", parts));
+            }
+            return outp;
+        }
+
+        /// <summary>يضيف "العنوان: قبل ← بعد" إن اختلفت القيمتان.</summary>
+        public static void DiffField(List<string> outp, string title, string before, string after)
+        {
+            before = before ?? ""; after = after ?? "";
+            if (before != after) outp.Add(title + ": " + (before == "" ? "—" : before) + " ← " + (after == "" ? "—" : after));
+        }
+
+        public static void DiffMoney(List<string> outp, string title, double before, double after)
+        {
+            if (Math.Abs(before - after) > 1e-6) outp.Add(title + ": " + M(before) + " ← " + M(after));
+        }
+
         // ---------------- العمليات ----------------
         /// <summary>
         /// عملية خارج معاملة (كل أمر بإتصاله): using (Audit.Scope("...")) { ... }.

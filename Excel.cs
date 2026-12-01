@@ -47,6 +47,7 @@ namespace ShopManager
                 UI.Warn(owner, "تعذّر حفظ الملف. إن كان مفتوحاً في إكسل أغلقه ثم أعد المحاولة.");
                 return;
             }
+            Audit.Event("تصدير إلى Excel", baseName + " ← " + path);
             if (UI.Confirm(owner, "تم حفظ الملف:\n" + path + "\n\nفتحه الآن؟"))
             {
                 try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }

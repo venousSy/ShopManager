@@ -1400,13 +1400,13 @@ namespace ShopManager
             if (!Save()) return;
             int id = lastId;
             // الطباعة الفورية: كل فاتورة بيع تُحفظ تُطبع إيصال 80mm مباشرة
-            if (sale && InvoicePrinter.AutoPrint) { InvoicePrinter.PrintSaleReceipt(id); print = false; }
+            if (sale && InvoicePrinter.AutoPrint) { InvoicePrinter.PrintSaleReceipt(id, true); print = false; }
             // صورة الفاتورة للزبون على واتساب (تُنسخ ويُفتح واتساب)
             if (whatsapp && sale) WhatsApp.SendSale(this, id);
             if (editId > 0)
             {
-                if (print && sale) InvoicePrinter.ShowSale(id);
-                UI.Info(this, "تم تعديل " + (sale ? "فاتورة البيع" : "فاتورة المشتريات") + " رقم " + id + "." +
+                if (print && sale) InvoicePrinter.ShowSale(id, true);
+                UI.Info(this, "تم تعديل" + (sale ? "فاتورة البيع" : "فاتورة المشتريات") + " رقم " + id + "." +
                               (sale && lastExtra > 0 ? "\nوسُجّل " + lastExtra.ToString("N0") + " ل.س دفعةً من الدين السابق للزبون." :
                                sale && editExtraAmt > 0 ? "\nوحُذفت الدفعة الزائدة السابقة (" + editExtraAmt.ToString("N0") + " ل.س) المسجّلة مع هذه الفاتورة." : ""));
                 allowClose = true;
@@ -1416,7 +1416,7 @@ namespace ShopManager
             lastSavedId = id;
             Draft saved = TakeDraft();
             bool wasSale = sale;
-            if (print && sale) InvoicePrinter.ShowSale(id);
+            if (print && sale) InvoicePrinter.ShowSale(id, true);
             ClearForm(false);
             LoadParties();
             long extraPayId = lastExtraPayId;
@@ -1439,13 +1439,22 @@ namespace ShopManager
         {
             var lines = new List<Line>();
             bool overStock = false;
+            // سجل التعديلات: ما وافق عليه البائع في هذه الفاتورة (خصم، هدية، سعر صفر، تحت الكلفة، فوق حد الدين، فوق المخزون...)
+            var approvals = new List<string>();
+            var overNames = new List<string>();
+            List<Audit.DocLine> editBefore = null;      // أسطر الفاتورة ورأسها قبل التعديل (لملخص "تعديل فاتورة")
+            EditHead editHead = null;
             foreach (DataGridViewRow r in grid.Rows)
             {
                 double q = Db.Num(Convert.ToString(r.Cells["Qty"].Value));
                 double p = Db.Num(Convert.ToString(r.Cells["Price"].Value));
                 if (q <= 0) { UI.Warn(this, "الكمية غير صحيحة للصنف: " + r.Cells["Name"].Value); return false; }
                 string kind = KindOf(r);
-                if (sale && kind == "" && q > Db.Num(Convert.ToString(r.Cells["Stock"].Value))) overStock = true;
+                if (sale && kind == "" && q > Db.Num(Convert.ToString(r.Cells["Stock"].Value)))
+                {
+                    overStock = true;
+                    overNames.Add(r.Cells["Name"].Value + " (" + Audit.Q(q) + " والمخزون " + Audit.Q(Db.Num(Convert.ToString(r.Cells["Stock"].Value))) + ")");
+                }
                 bool gift = sale && IsGift(r);
                 // سطر العلبة يُحفظ بالقطع: الكمية × عدد القطع، والسعر ÷ عدد القطع
                 double pcs = sale ? 1 : PiecesOf(r);
@@ -1478,7 +1487,10 @@ namespace ShopManager
                     if (!UI.Confirm(this, "هذه الأصناف سعرها صفر (غالباً لم تُسعَّر بعد):\n" + list +
                                           "\n\nهل تريد فعلاً بيعها مجاناً؟\n(اختر \"لا\" ثم اكتب السعر في عمود سعر البيع)"))
                         return false;
+                    approvals.Add("بيع بسعر صفر: " + string.Join("، ", lines.FindAll(l => l.Price <= 0 && !l.Gift).ConvertAll(l => l.Name + " × " + Audit.Q(l.Qty))));
                 }
+                var gifts = lines.FindAll(l => l.Gift).ConvertAll(l => l.Name + " × " + Audit.Q(l.Qty));
+                if (gifts.Count > 0) approvals.Add("هدية: " + string.Join("، ", gifts));
             }
 
             double sub = 0;
@@ -1506,7 +1518,10 @@ namespace ShopManager
                     UI.Confirm(this, "المدفوع أكبر من صافي الفاتورة بـ " + (paid - net).ToString("N0") + " ل.س.\n" +
                                      "هل يُسجَّل الزائد دفعةً من الدين السابق للزبون \"" + party + "\"؟\n\n" +
                                      "(اختر \"لا\" إن كان الزائد قد رُدّ للزبون كباقٍ)"))
+                {
                     extra = paid - net;
+                    approvals.Add("الزائد " + Audit.M(extra) + " ل.س سُجّل دفعةً من الدين السابق للزبون");
+                }
                 paid = net;
             }
             double rem = Math.Max(net - paid, 0);
@@ -1542,9 +1557,12 @@ namespace ShopManager
                 if (prevBal + rem > limit &&
                     !UI.Confirm(this, "⚠ تنبيه: دين الزبون \"" + party + "\" سيصبح " + (prevBal + rem).ToString("N0") + " ل.س وهو فوق الحد (" + limit.ToString("N0") + " ل.س).\nهل تريد المتابعة؟"))
                     return false;
+                if (prevBal + rem > limit) approvals.Add("تجاوز حد الدين: يصبح دين الزبون " + Audit.M(prevBal + rem) + " ل.س والحد " + Audit.M(limit));
             }
             // يُطفأ من الإعدادات أثناء البيع قبل الجرد، ويُعاد تشغيله بعده
             if (overStock && Db.Get("stock_warning", "1") == "1" && !UI.Confirm(this, "بعض الكميات أكبر من المخزون المسجّل. هل تريد المتابعة؟")) return false;
+            if (overStock) approvals.Add("كميات أكبر من المخزون المسجّل: " + string.Join("، ", overNames));
+            if (sale && disc > 0) approvals.Add("خصم " + Audit.M(disc) + " ل.س من " + Audit.M(sub));
 
             string now = Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv);
             using (var c = Db.Open())
@@ -1565,6 +1583,7 @@ namespace ShopManager
                         var oldCosts = new Dictionary<int, double>();
                         if (editId > 0)
                         {
+                            ReadBefore(c, tx, out editBefore, out editHead);
                             // إرجاع أثر الفاتورة القديمة ثم كتابتها من جديد بنفس الرقم
                             var oldItems = new List<double[]>();
                             using (var cmdOld = Db.Cmd(c, "SELECT ProductId, Qty, UnitCost FROM SaleItems WHERE SaleId=@p0", new object[] { editId }, tx))
@@ -1612,6 +1631,8 @@ namespace ShopManager
                                     }
                                 }
                             }
+                            if (l.Kind == "" && !l.Gift && cost > 0 && l.Price > 0 && l.Price < cost - 0.01)
+                                approvals.Add("بيع بأقل من الكلفة: " + l.Name + " بسعر " + Audit.M(l.Price) + " والكلفة " + Audit.M(cost));
                             Db.ExecTx(c, tx, "INSERT INTO SaleItems(SaleId,ProductId,Name,Qty,UnitPrice,UnitCost,Gift,Barcode) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7)",
                                 saleId, l.Id, l.Name, l.Qty, l.Price, cost, l.Gift ? 1 : 0, l.Kind == KindPending && l.Barcode != "" ? l.Barcode : null);
                             Db.ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)-@p0 WHERE Id=@p1", l.Qty, l.Id);
@@ -1636,6 +1657,17 @@ namespace ShopManager
                             lastExtraPayId = Db.LastId(c, tx);
                             lastExtra = extra;
                         }
+                        if (editId > 0)
+                        {
+                            var d = Audit.DiffLines(editBefore, lines.ConvertAll(l => DocLineOf(l)));
+                            Audit.DiffField(d, "الزبون", editHead.Party, party);
+                            Audit.DiffMoney(d, "الخصم", editHead.Discount, disc);
+                            Audit.DiffMoney(d, "الصافي", editHead.Net, net);
+                            Audit.DiffMoney(d, "المدفوع", editHead.Paid, paid + extra);
+                            Audit.EventTx(c, tx, "تعديل فاتورة بيع " + editId, d.Count == 0 ? "حُفظت دون تغيير" : string.Join("؛ ", d), "Sales", editId, party);
+                        }
+                        if (approvals.Count > 0)
+                            Audit.EventTx(c, tx, "موافقات على فاتورة بيع " + saleId, string.Join("؛ ", approvals), "Sales", saleId, party);
                         lastId = (int)saleId;
                     }
                     else
@@ -1643,6 +1675,7 @@ namespace ShopManager
                         long purId;
                         if (editId > 0)
                         {
+                            ReadBefore(c, tx, out editBefore, out editHead);
                             var oldItems = new List<double[]>();
                             using (var cmdOld = Db.Cmd(c, "SELECT ProductId, Qty FROM PurchaseItems WHERE PurchaseId=@p0", new object[] { editId }, tx))
                             using (var rdOld = cmdOld.ExecuteReader())
@@ -1691,6 +1724,18 @@ namespace ShopManager
                             if (l.SellMode == "s")
                                 Db.ExecTx(c, tx, "UPDATE Products SET Margin=-1, SellPrice=@p0 WHERE Id=@p1", l.NewSell, l.Id);
                         }
+                        if (editId > 0)
+                        {
+                            var d = Audit.DiffLines(editBefore, lines.ConvertAll(l => DocLineOf(l)));
+                            Audit.DiffField(d, "المورد", editHead.Party, party);
+                            Audit.DiffField(d, "رقم فاتورة المورد", editHead.InvNo, txtInvNo.Text.Trim());
+                            Audit.DiffField(d, "العملة", editHead.Cur, cur);
+                            if (cur == "USD" || editHead.Cur == "USD") Audit.DiffMoney(d, "سعر الصرف", editHead.Rate, prate);
+                            Audit.DiffMoney(d, "الخصم", editHead.Discount, disc);
+                            Audit.DiffMoney(d, "الصافي", editHead.Net, net);
+                            Audit.DiffMoney(d, "المدفوع", editHead.Paid, paid);
+                            Audit.EventTx(c, tx, "تعديل فاتورة مشتريات " + editId, d.Count == 0 ? "حُفظت دون تغيير" : string.Join("؛ ", d), "Purchases", editId, party);
+                        }
                         lastId = (int)purId;
                     }
                     tag.Close();
@@ -1708,6 +1753,42 @@ namespace ShopManager
                     return false;
                 }
             }
+        }
+
+        // ---------------- سجل التعديلات: الفاتورة قبل التعديل ----------------
+        sealed class EditHead { public string Party = "", InvNo = "", Cur = ""; public double Discount, Net, Paid, Rate; }
+
+        /// <summary>مفتاح السطر: الصنف نفسه يُجمع (والهدية منفصلة)، والبند غير المسجّل باسمه.</summary>
+        static Audit.DocLine DocLine(long productId, string name, double qty, double price, bool gift)
+        {
+            return new Audit.DocLine { Key = productId > 0 ? "P" + productId + (gift ? "G" : "") : "N" + name, Name = name, Qty = qty, Price = price };
+        }
+
+        Audit.DocLine DocLineOf(Line l) { return DocLine(l.Id, l.Name, l.Qty, l.Price, sale && l.Gift); }
+
+        /// <summary>يقرأ الفاتورة المحفوظة (داخل معاملة الحفظ، قبل حذف أسطرها). المدفوع في البيع يشمل الدفعة الزائدة المسجّلة معها.</summary>
+        void ReadBefore(SQLiteConnection c, SQLiteTransaction tx, out List<Audit.DocLine> before, out EditHead head)
+        {
+            before = new List<Audit.DocLine>();
+            head = new EditHead();
+            string qi = sale
+                ? "SELECT IFNULL(ProductId,0), Name, Qty, UnitPrice, IFNULL(Gift,0) FROM SaleItems WHERE SaleId=@p0 ORDER BY Id"
+                : "SELECT IFNULL(pi.ProductId,0), IFNULL(pr.Name,'صنف ' || pi.ProductId), pi.Qty, pi.UnitCost, 0 FROM PurchaseItems pi LEFT JOIN Products pr ON pr.Id=pi.ProductId WHERE pi.PurchaseId=@p0 ORDER BY pi.Id";
+            using (var cmd = Db.Cmd(c, qi, new object[] { editId }, tx))
+            using (var rd = cmd.ExecuteReader())
+                while (rd.Read()) before.Add(DocLine(Convert.ToInt64(rd[0]), Convert.ToString(rd[1]), Db.D(rd[2]), Db.D(rd[3]), Db.D(rd[4]) == 1));
+            string qh = sale
+                ? "SELECT IFNULL(c.Name,''), s.Discount, s.Net, s.Paid, '', '', 1 FROM Sales s LEFT JOIN Customers c ON c.Id=s.CustomerId WHERE s.Id=@p0"
+                : "SELECT IFNULL(s.Name,''), p.Discount, p.Net, p.Paid, IFNULL(p.InvoiceNo,''), IFNULL(p.Currency,'SYP'), IFNULL(p.Rate,1) FROM Purchases p LEFT JOIN Suppliers s ON s.Id=p.SupplierId WHERE p.Id=@p0";
+            using (var cmd = Db.Cmd(c, qh, new object[] { editId }, tx))
+            using (var rd = cmd.ExecuteReader())
+                if (rd.Read())
+                {
+                    head.Party = Convert.ToString(rd[0]); head.Discount = Db.D(rd[1]); head.Net = Db.D(rd[2]); head.Paid = Db.D(rd[3]);
+                    head.InvNo = Convert.ToString(rd[4]); head.Cur = Convert.ToString(rd[5]); head.Rate = Db.D(rd[6]);
+                }
+            if (sale && editExtraPayId > 0)
+                head.Paid += Db.D(Db.ScalarTx(c, tx, "SELECT IFNULL(Amount,0) FROM Payments WHERE Id=@p0", editExtraPayId));
         }
 
         int GetOrCreateParty(SQLiteConnection c, SQLiteTransaction tx, string name)

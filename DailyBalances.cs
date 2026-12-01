@@ -83,6 +83,7 @@ namespace ShopManager
             }
 
             var doc = new PrintDocument { DocumentName = "أرصدة الزبائن" };
+            Audit.WhenPrinted(doc, "طباعة أرصدة الزبائن", (automatic ? "الطباعة اليومية التلقائية: " : "") + t.Rows.Count + " زبون");
             string printer = Db.Get("receipt_printer", "");
             if (printer != "")
             {

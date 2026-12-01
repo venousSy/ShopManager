@@ -238,6 +238,52 @@ namespace ShopManager
             }
         }
 
+        // ---------- ملخص مقروء لسجل التعديلات عند الإلغاء ----------
+        /// <summary>رأس الفاتورة أو المرتجع وأصنافه في سطر واحد (يُقرأ قبل الحذف).</summary>
+        static string DocSummary(SQLiteConnection c, SQLiteTransaction tx, bool sale, long id, bool isReturn)
+        {
+            string head, items;
+            if (!isReturn)
+            {
+                head = sale
+                    ? "SELECT s.Date, IFNULL(c.Name,'نقدي'), s.Net, s.Paid, IFNULL(u.Name,''), 'ل.س' FROM Sales s LEFT JOIN Customers c ON c.Id=s.CustomerId LEFT JOIN Users u ON u.Id=s.UserId WHERE s.Id=@p0"
+                    : "SELECT p.Date, IFNULL(s.Name,'—'), p.Net, p.Paid, IFNULL(u.Name,''), CASE WHEN p.Currency='USD' THEN '$' ELSE 'ل.س' END FROM Purchases p LEFT JOIN Suppliers s ON s.Id=p.SupplierId LEFT JOIN Users u ON u.Id=p.UserId WHERE p.Id=@p0";
+                items = sale
+                    ? "SELECT Name, Qty, UnitPrice FROM SaleItems WHERE SaleId=@p0 ORDER BY Id"
+                    : "SELECT IFNULL(pr.Name,'صنف ' || pi.ProductId), pi.Qty, pi.UnitCost FROM PurchaseItems pi LEFT JOIN Products pr ON pr.Id=pi.ProductId WHERE pi.PurchaseId=@p0 ORDER BY pi.Id";
+            }
+            else
+            {
+                head = sale
+                    ? "SELECT r.Date, IFNULL(c.Name,'نقدي'), r.Total, r.RefundCash, IFNULL(u.Name,''), 'ل.س', r.SaleId, r.DebtReduction FROM SaleReturns r LEFT JOIN Customers c ON c.Id=r.CustomerId LEFT JOIN Users u ON u.Id=r.UserId WHERE r.Id=@p0"
+                    : "SELECT r.Date, IFNULL(s.Name,'—'), r.Total, r.RefundCash, IFNULL(u.Name,''), CASE WHEN r.Currency='USD' THEN '$' ELSE 'ل.س' END, r.PurchaseId, r.DebtReduction FROM PurchaseReturns r LEFT JOIN Suppliers s ON s.Id=r.SupplierId LEFT JOIN Users u ON u.Id=r.UserId WHERE r.Id=@p0";
+                items = sale
+                    ? "SELECT Name, Qty, UnitPrice FROM SaleReturnItems WHERE ReturnId=@p0 ORDER BY Id"
+                    : "SELECT IFNULL(pr.Name,'صنف ' || ri.ProductId), ri.Qty, ri.UnitCost FROM PurchaseReturnItems ri LEFT JOIN Products pr ON pr.Id=ri.ProductId WHERE ri.ReturnId=@p0 ORDER BY ri.Id";
+            }
+            var sb = new StringBuilder();
+            using (var cmd = Cmd(c, head, new object[] { id }, tx))
+            using (var rd = cmd.ExecuteReader())
+            {
+                if (!rd.Read()) return "";
+                string cur = Convert.ToString(rd[5]);
+                sb.Append(sale ? "الزبون: " : "المورد: ").Append(Convert.ToString(rd[1]));
+                sb.Append("، التاريخ: ").Append(Convert.ToString(rd[0]));
+                if (!isReturn)
+                    sb.Append("، الصافي: ").Append(Audit.M(D(rd[2]))).Append(' ').Append(cur).Append("، المدفوع: ").Append(Audit.M(D(rd[3])));
+                else
+                    sb.Append("، على الفاتورة ").Append(Convert.ToString(rd[6])).Append("، القيمة: ").Append(Audit.M(D(rd[2]))).Append(' ').Append(cur)
+                      .Append("، من الدين: ").Append(Audit.M(D(rd[7]))).Append("، نقداً: ").Append(Audit.M(D(rd[3])));
+                if (Convert.ToString(rd[4]) != "") sb.Append("، سجّلها: ").Append(Convert.ToString(rd[4]));
+            }
+            var parts = new List<string>();
+            using (var cmd = Cmd(c, items, new object[] { id }, tx))
+            using (var rd = cmd.ExecuteReader())
+                while (rd.Read()) parts.Add(Convert.ToString(rd[0]) + " × " + Audit.Q(D(rd[1])) + " بسعر " + Audit.M(D(rd[2])));
+            if (parts.Count > 0) sb.Append(". الأصناف: ").Append(string.Join("، ", parts));
+            return sb.ToString();
+        }
+
         // ---------- إلغاء فاتورة وإعادتها ----------
         public static void CancelInvoice(bool sale, int id)
         {
@@ -250,6 +296,7 @@ namespace ShopManager
                     long returns = Convert.ToInt64(ScalarTx(c, tx, sale ? "SELECT COUNT(*) FROM SaleReturns WHERE SaleId=@p0" : "SELECT COUNT(*) FROM PurchaseReturns WHERE PurchaseId=@p0", id));
                     if (returns > 0)
                         throw new InvalidOperationException("على هذه الفاتورة مرتجعات. ألغِ المرتجع من صفحة المرتجعات أولاً ثم ألغِ الفاتورة.");
+                    Audit.EventTx(c, tx, "إلغاء فاتورة " + (sale ? "بيع " : "مشتريات ") + id, DocSummary(c, tx, sale, id, false), sale ? "Sales" : "Purchases", id);
                     var items = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<int, double>>();
                     string sel = sale ? "SELECT ProductId, Qty FROM SaleItems WHERE SaleId=@p0" : "SELECT ProductId, Qty FROM PurchaseItems WHERE PurchaseId=@p0";
                     using (var cmd = Cmd(c, sel, new object[] { id }, tx))
@@ -282,6 +329,11 @@ namespace ShopManager
                         InsertRow(c, tx, sale ? "SaleItems" : "PurchaseItems", r);
                         double q = D(r["Qty"]);
                         ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)" + (sale ? "-" : "+") + "@p0 WHERE Id=@p1", q, Convert.ToInt32(r["ProductId"]));
+                    }
+                    foreach (DataRow r in hdr.Rows)
+                    {
+                        long hid = Convert.ToInt64(r["Id"]);
+                        Audit.EventTx(c, tx, "إعادة فاتورة " + (sale ? "بيع " : "مشتريات ") + hid + " بعد إلغائها", DocSummary(c, tx, sale, hid, false), sale ? "Sales" : "Purchases", hid);
                     }
                     tag.Close();
                     tx.Commit();
@@ -347,6 +399,7 @@ namespace ShopManager
                 try
                 {
                     var tag = Audit.Tag(c, tx, "إلغاء مرتجع " + (sale ? "مبيعات " : "مشتريات ") + id, true);
+                    Audit.EventTx(c, tx, "إلغاء مرتجع " + (sale ? "مبيعات " : "مشتريات ") + id, DocSummary(c, tx, sale, id, true), sale ? "SaleReturns" : "PurchaseReturns", id);
                     var items = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<int, double>>();
                     string sel = sale ? "SELECT ProductId, Qty FROM SaleReturnItems WHERE ReturnId=@p0" : "SELECT ProductId, Qty FROM PurchaseReturnItems WHERE ReturnId=@p0";
                     using (var cmd = Cmd(c, sel, new object[] { id }, tx))
@@ -378,6 +431,11 @@ namespace ShopManager
                     {
                         InsertRow(c, tx, sale ? "SaleReturnItems" : "PurchaseReturnItems", r);
                         ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)" + (sale ? "+" : "-") + "@p0 WHERE Id=@p1", D(r["Qty"]), Convert.ToInt32(r["ProductId"]));
+                    }
+                    foreach (DataRow r in hdr.Rows)
+                    {
+                        long hid = Convert.ToInt64(r["Id"]);
+                        Audit.EventTx(c, tx, "إعادة مرتجع " + (sale ? "مبيعات " : "مشتريات ") + hid + " بعد إلغائه", DocSummary(c, tx, sale, hid, true), sale ? "SaleReturns" : "PurchaseReturns", hid);
                     }
                     tag.Close();
                     tx.Commit();

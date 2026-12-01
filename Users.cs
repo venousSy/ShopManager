@@ -244,17 +244,24 @@ namespace ShopManager
             if (!UserStore.Verify(u.Id, txtPin.Text))
             {
                 txtPin.Clear(); txtPin.Focus();
+                bool locked = false;
                 if (++failures >= 5)
                 {
                     failures = 0;
+                    locked = true;
                     lockedUntil = Clock.Now.AddSeconds(30);
                     lblMsg.Text = "5 محاولات خاطئة: الدخول مقفل 30 ثانية.";
                 }
                 else lblMsg.Text = "الرمز غير صحيح.";
+                // المستخدم المسجَّل في السطر هو من كان داخلاً قبلها (عند تبديل المستخدم) أو لا أحد
+                Audit.Event("رمز دخول خاطئ", "محاولة دخول باسم " + u.Name + " برمز خاطئ" + (locked ? " (5 محاولات: قُفل الدخول 30 ثانية)" : ""), "Users", u.Id, u.Name);
                 return;
             }
             failures = 0;
+            string prev = Session.User?.Name;
             Session.SignIn(UserStore.Load(u.Id));
+            if (prev == null) Audit.Event("دخول", "دخل " + u.Name, "Users", u.Id, u.Name);
+            else Audit.Event("تبديل المستخدم", "من " + prev + " إلى " + u.Name, "Users", u.Id, u.Name);
             DialogResult = DialogResult.OK;
         }
     }
