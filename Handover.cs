@@ -101,18 +101,59 @@ namespace ShopManager
         public static string HashOf(string path)
         {
             using (var sha = SHA256.Create())
-            using (var f = File.OpenRead(path))
+            // لا File.OpenRead: مشاركته "قراءة فقط" تفشل إن كان أي اتصال أو برنامج فاتحاً الملف للكتابة
+            using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 return Convert.ToHexString(sha.ComputeHash(f));
         }
 
         /// <summary>اتصالات SQLite المفتوحة قد تمنع نسخ الملف أو تجعله غير مكتمل؛ نغلقها قبل أي نسخ.</summary>
         static void ReleaseDb() { SQLiteConnection.ClearAllPools(); GC.Collect(); GC.WaitForPendingFinalizers(); }
 
+        /// <summary>
+        /// لقطة متّسقة من قاعدة البيانات عبر SQLite نفسها (Backup API) بدل File.Copy.
+        /// File.Copy يفتح المصدر بمشاركة "قراءة فقط"، فيفشل بـ "being used by another process"
+        /// إن كان أي برنامج آخر (أو اتصال داخل البرنامج) فاتحاً الملف للكتابة. SQLite يقرأ رغم ذلك.
+        /// </summary>
+        public static void SnapshotDb(string from, string to)
+        {
+            Exception last = null;
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    if (File.Exists(to)) File.Delete(to);
+                    using (var src = new SQLiteConnection("Data Source=" + from + ";Version=3;Pooling=False;Read Only=True;"))
+                    using (var dst = new SQLiteConnection("Data Source=" + to + ";Version=3;Pooling=False;"))
+                    {
+                        src.Open(); dst.Open();
+                        src.BackupDatabase(dst, "main", "main", -1, null, 0);
+                    }
+                    ReleaseDb();
+                    return;
+                }
+                catch (Exception ex) { last = ex; ReleaseDb(); System.Threading.Thread.Sleep(700); }
+            }
+            throw new IOException(last.Message + LockersNote(from), last);
+        }
+
+        string Err(Exception ex)
+        {
+            if (ex is IOException && !ex.Message.Contains("الملف مفتوح الآن في")) return ex.Message + LockersNote(LocalDb);
+            return ex.Message;
+        }
+
+        /// <summary>أسماء البرامج التي تمسك الملف (إن عُرفت)، لتظهر في رسالة الخطأ.</summary>
+        public static string LockersNote(string path)
+        {
+            var who = FileLockers.Who(path);
+            return who.Count == 0 ? "" : "\nالملف مفتوح الآن في: " + string.Join("، ", who) + "\nأغلق هذا البرنامج ثم أعد المحاولة.";
+        }
+
         string SaveConflictCopy(string reason)
         {
             Directory.CreateDirectory(ConflictsDir);
             string f = Path.Combine(ConflictsDir, "shop_" + Safe(Machine) + "_" + Stamp() + "_" + reason + ".db");
-            File.Copy(LocalDb, f, true);
+            SnapshotDb(LocalDb, f);
             return f;
         }
 
@@ -120,7 +161,7 @@ namespace ShopManager
         {
             if (!File.Exists(LocalDb)) return;
             Directory.CreateDirectory(BackupsDir);
-            File.Copy(LocalDb, Path.Combine(BackupsDir, "shop_" + Stamp() + ".db"), true);
+            SnapshotDb(LocalDb, Path.Combine(BackupsDir, "shop_" + Stamp() + ".db"));
             var old = new List<string>(Directory.GetFiles(BackupsDir, "shop_*.db"));
             old.Sort(StringComparer.Ordinal);
             for (int i = 0; i < old.Count - 20; i++) { try { File.Delete(old[i]); } catch { } }   // آخر 20 نسخة تكفي
@@ -130,6 +171,21 @@ namespace ShopManager
         {
             foreach (char c in Path.GetInvalidFileNameChars()) s = s.Replace(c, '_');
             return s.Replace(' ', '_');
+        }
+
+        /// <summary>يرفع لقطة من الملف المحلي إلى المجلد ويتحقق أنها وصلت كما هي. يعيد بصمتها.</summary>
+        string Upload()
+        {
+            string snap = LocalDb + ".upload";
+            try
+            {
+                SnapshotDb(LocalDb, snap);
+                string hash = HashOf(snap);
+                CopyAtomic(snap, CloudDb);
+                if (HashOf(CloudDb) != hash) throw new IOException("النسخة المرفوعة لا تطابق المحلية.");
+                return hash;
+            }
+            finally { try { File.Delete(snap); } catch { } }
         }
 
         // ---------------- الاستلام ----------------
@@ -173,7 +229,7 @@ namespace ShopManager
                 res.Ticket = t;
                 return res;
             }
-            catch (Exception ex) { return new Result { Status = Status.Failed, Message = ex.Message }; }
+            catch (Exception ex) { return new Result { Status = Status.Failed, Message = Err(ex) }; }
         }
 
         /// <summary>أول مرة: يرفع ملف هذا الجهاز ليصبح النسخة المشتركة، ويبقى مستلماً.</summary>
@@ -184,13 +240,13 @@ namespace ShopManager
                 if (!Directory.Exists(Folder)) return new Result { Status = Status.FolderMissing, Message = Folder };
                 if (File.Exists(TicketFile) || File.Exists(CloudDb)) return new Result { Status = Status.Failed, Message = "المجلد المشترك فيه بيانات أصلاً." };
                 ReleaseDb();
-                CopyAtomic(LocalDb, CloudDb);
-                var t = new Ticket { Holder = Machine, HolderSince = Now(), Version = 1, Hash = HashOf(CloudDb), LastBy = Machine, LastAt = Now() };
+                string hash = Upload();
+                var t = new Ticket { Holder = Machine, HolderSince = Now(), Version = 1, Hash = hash, LastBy = Machine, LastAt = Now() };
                 WriteTicket(t);
                 var s = LoadState(); s.Version = 1; s.Holding = true; SaveState(s);
                 return new Result { Status = Status.Ok, Ticket = t };
             }
-            catch (Exception ex) { return new Result { Status = Status.Failed, Message = ex.Message }; }
+            catch (Exception ex) { return new Result { Status = Status.Failed, Message = Err(ex) }; }
         }
 
         // ---------------- التسليم ----------------
@@ -215,7 +271,7 @@ namespace ShopManager
                 if (t.Holder != null && t.Holder != Machine) return new Result { Status = Status.HeldByOther, Ticket = t };
                 return new Result { Status = Status.Conflict, Ticket = t };
             }
-            catch (Exception ex) { return new Result { Status = Status.Failed, Message = ex.Message }; }
+            catch (Exception ex) { return new Result { Status = Status.Failed, Message = Err(ex) }; }
         }
 
         public Result HandOver()
@@ -234,9 +290,7 @@ namespace ShopManager
                     SaveState(state);
                     return new Result { Status = Status.Conflict, Ticket = t, ConflictFile = cf };
                 }
-                CopyAtomic(LocalDb, CloudDb);
-                t.Hash = HashOf(CloudDb);
-                if (HashOf(LocalDb) != t.Hash) return new Result { Status = Status.Failed, Message = "النسخة المرفوعة لا تطابق المحلية." };
+                t.Hash = Upload();
                 t.Version++;
                 t.Holder = null;
                 t.HolderSince = null;
@@ -248,7 +302,7 @@ namespace ShopManager
                 SaveState(state);
                 return new Result { Status = Status.Ok, Ticket = t };
             }
-            catch (Exception ex) { return new Result { Status = Status.Failed, Message = ex.Message }; }
+            catch (Exception ex) { return new Result { Status = Status.Failed, Message = Err(ex) }; }
         }
     }
 }

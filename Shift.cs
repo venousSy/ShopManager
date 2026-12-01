@@ -98,6 +98,9 @@ namespace ShopManager
                 long to = Convert.ToInt64(Db.Scalar("SELECT IFNULL(MAX(Id),0) FROM " + t));
                 parts.Add(t + "=" + from + "-" + to);
             }
+            // محاولة تسليم سابقة فشلت سجّلت هذه الوردية نفسها (البداية نفسها): نستبدلها ولا نكرّرها
+            if (!string.IsNullOrEmpty(r.Start))
+                Db.Exec("DELETE FROM Shifts WHERE Machine=@p0 AND StartAt=@p1", cfg.Machine, r.Start);
             Db.Exec("INSERT INTO Shifts(Machine,StartAt,EndAt,Invoices,NetSales,CashExpected,CashCounted,Marks) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7)",
                 cfg.Machine, r.Start, now, r.Invoices, r.NetSales, r.ExpectedCash, counted.HasValue ? (object)counted.Value : null, string.Join(";", parts));
         }
