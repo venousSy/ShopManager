@@ -14,7 +14,12 @@ namespace ShopManager
     /// <summary>فاتورة بيع (isSale=true) أو فاتورة مشتريات (isSale=false).</summary>
     public class InvoiceForm : Form, IScanTarget
     {
-        class Line { public int Id; public string Name, Kind; public double Qty, Price, Prev, Cost; public bool Gift; }
+        class Line
+        {
+            public int Id; public string Name, Kind; public double Qty, Price, Prev, Cost; public bool Gift;
+            // المشتريات: سطر علبة (Qty وPrice هنا بالقطعة؛ PackPrice سعر العلبة بعملة الفاتورة)، وReprice نسبة ربح جديدة أو -1
+            public string Pack = ""; public double Pieces = 1, PackPrice, Reprice = -1;
+        }
 
         // هدية للزبون: العمود المخفي Gift يحمل سعر البيع الأصلي (لإرجاعه عند إلغاء الهدية)، وفارغ للسطر العادي.
         // السطر الهدية سعره 0 ويُعرض ويُطبع "هدية"، واسمه يُميَّز بـ " (هدية)" ليبقى منفصلاً في المرتجعات.
@@ -140,6 +145,10 @@ namespace ShopManager
             grid.Columns["CostSyp"].DefaultCellStyle.ForeColor = Color.FromArgb(0, 90, 60);
             grid.Columns["CostSyp"].ToolTipText = "للبائع فقط، لا يُطبع للزبون";
             grid.Columns.Add("Gift", "Gift"); grid.Columns["Gift"].Visible = false;
+            // المشتريات بالعلبة: Pack = باركود العلبة، Pieces = عدد قطعها (السطر يُعرض بالعلب ويُحفظ بالقطع).
+            // Reprice = نسبة ربح جديدة اختيرت من تنبيه السعر (تُطبَّق عند الحفظ)، Alerted = آخر سعر قطعة نُبّه عليه.
+            foreach (var hidden in new[] { "Pack", "Pieces", "Reprice", "Alerted" })
+            { grid.Columns.Add(hidden, hidden); grid.Columns[hidden].Visible = false; }
             grid.CellFormatting += (a, e) =>
             {
                 if (!sale || e.RowIndex < 0 || !IsGift(grid.Rows[e.RowIndex])) return;
@@ -154,7 +163,16 @@ namespace ShopManager
                 grid.Columns[n].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             grid.CellValueChanged += (a, b) => Recalc();
             grid.RowsRemoved += (a, b) => Recalc();
-            grid.CellEndEdit += (a, b) => txtBarcode.Focus();
+            grid.CellEndEdit += (a, b) =>
+            {
+                txtBarcode.Focus();
+                // سعر شراء كُتب باليد: نفس تنبيه السعر الثابت/الربح القليل
+                if (!sale && b.RowIndex >= 0 && grid.Columns[b.ColumnIndex].Name == "Price")
+                {
+                    var row = grid.Rows[b.RowIndex];
+                    BeginInvoke(new Action(() => { if (row.Index >= 0) PriceAlert(row); }));
+                }
+            };
             grid.CellBeginEdit += (a, b) =>
             {
                 // بلا صلاحية الخصم: سعر الصنف العادي ثابت، أما الرصيد والبزورات والبند غير المسجّل فسعرها يُكتب عند البيع
@@ -231,6 +249,9 @@ namespace ShopManager
                 var btnNewProd = new Button { Text = "صنف جديد", AutoSize = true, Margin = new Padding(4, 6, 4, 0) };
                 btnNewProd.Click += (a, b) => { CreateNewProduct("", ""); txtBarcode.Focus(); };
                 top.Controls.Add(btnNewProd);
+                var btnPacks = new Button { Text = "روابط العلب", AutoSize = true, Margin = new Padding(4, 6, 4, 0) };
+                btnPacks.Click += (a, b) => { using (var f = new PackLinksForm(cmbCur.Text)) f.ShowDialog(this); txtBarcode.Focus(); };
+                top.Controls.Add(btnPacks);
                 var btnImport = new Button { Text = "استيراد فاتورة (CSV)", AutoSize = true, Margin = new Padding(4, 6, 4, 0) };
                 btnImport.Click += (a, b) => { ImportPurchaseCsv(); txtBarcode.Focus(); };
                 top.Controls.Add(btnImport);
@@ -351,10 +372,26 @@ namespace ShopManager
             var t = Db.Query("SELECT * FROM Products WHERE Barcode=@p0", code);
             if (t.Rows.Count == 1) { Status("", false); AddProduct(t.Rows[0]); return; }
 
+            // باركود علبة/كرتونة: في البيع تُباع العلبة كاملة (قطعها من الصنف المفرد)، وفي المشتريات تُفتح نافذة العلبة
+            DataRow pack = Packs.Find(code);
+            if (pack != null)
+            {
+                if (sale)
+                {
+                    t = Db.Query("SELECT * FROM Products WHERE Id=@p0", Convert.ToInt32(pack["ProductId"]));
+                    if (t.Rows.Count == 0) return;
+                    double pcs = Db.D(pack["Pieces"]);
+                    Status("علبة كاملة: " + pcs.ToString("0.##", Inv) + " قطعة من \"" + t.Rows[0]["Name"] + "\".", false);
+                    AddProduct(t.Rows[0], pcs);
+                }
+                else AskPack(code, pack);
+                return;
+            }
+
             bool numeric = code.Length >= 6 && code.Trim().Trim('0', '1', '2', '3', '4', '5', '6', '7', '8', '9') == "";
             if (numeric)
             {
-                if (!sale && OfferNewProduct(code, "")) return;
+                if (!sale && AskPack(code, null)) return;
                 Status("الباركود غير مسجّل: " + code + (sale ? "  (أضفه من شاشة الأصناف)" : ""), true);
                 return;
             }
@@ -423,12 +460,13 @@ namespace ShopManager
             }
             foreach (DataGridViewRow r in grid.Rows)
             {
-                if (Convert.ToInt32(r.Cells["Id"].Value) == id && !IsGift(r))     // لا يُجمع مع سطر الهدية
+                if (Convert.ToInt32(r.Cells["Id"].Value) == id && !IsGift(r) && PackOf(r) == "")     // لا يُجمع مع سطر الهدية ولا سطر العلبة
                 {
                     double q = Db.Num(Convert.ToString(r.Cells["Qty"].Value));
                     r.Cells["Qty"].Value = (q + qty).ToString("0.##", Inv);
                     if (cost >= 0) r.Cells["Price"].Value = cost.ToString("0.##", Inv);
                     ScrollTo(r.Index);
+                    if (!sale && record) PriceAlert(r);
                     return;
                 }
             }
@@ -438,6 +476,119 @@ namespace ShopManager
                                     Db.D(p["Stock"]).ToString("0.##", Inv), sale ? "" : defPrice.ToString("0.##", Inv), "", "", sale ? CostSyp(p) : "");
             ScrollTo(idx);
             Recalc();
+            if (!sale && record) PriceAlert(grid.Rows[idx]);
+        }
+
+        // ---------------- المشتريات بالعلبة/الكرتونة ----------------
+        static string PackOf(DataGridViewRow r) { return Convert.ToString(r.Cells["Pack"].Value) ?? ""; }
+
+        /// <summary>عدد قطع السطر الواحد: عدد قطع العلبة لسطر العلبة، و 1 للقطعة المفردة.</summary>
+        static double PiecesOf(DataGridViewRow r)
+        {
+            if (PackOf(r) == "") return 1;
+            double n = Db.Num(Convert.ToString(r.Cells["Pieces"].Value));
+            return n > 0 ? n : 1;
+        }
+
+        /// <summary>سعر بعملة ما إلى عملة فاتورة المشتريات (بنفس قاعدة PurchaseCost).</summary>
+        double ToInvoiceCur(double v, string from)
+        {
+            string cur = cmbCur.Text;
+            if (from == cur) return v;
+            if (from == "USD") return v * Db.Rate;
+            double rate = Db.Num(txtRate.Text);
+            return rate > 0 ? v / rate : 0;
+        }
+
+        /// <summary>
+        /// باركود علبة في المشتريات: معروف (link) أو جديد (null). تُفتح نافذة العلبة ثم يُضاف السطر بالعلب.
+        /// يعيد false إن ألغى المستخدم (أو اختار أنه صنف مفرد وأُلغيت إضافته).
+        /// </summary>
+        bool AskPack(string barcode, DataRow link)
+        {
+            using (var d = new PackDialog(barcode, link, cmbCur.Text))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) { txtBarcode.Focus(); return link != null; }
+                if (d.IsSingleItem) return CreateNewProduct(barcode, "");
+                AddPackLine(barcode, d.ProductId, d.Pieces, ToInvoiceCur(d.PackPrice, d.Currency), d.Boxes, true);
+            }
+            txtBarcode.Focus();
+            return true;
+        }
+
+        /// <summary>سطر علبة: الكمية بالعلب والسعر للعلبة (بعملة الفاتورة)؛ نفس العلبة مرة ثانية تُجمع في سطرها.</summary>
+        void AddPackLine(string barcode, int productId, double pieces, double packPriceInv, double boxes, bool record)
+        {
+            DataTable t = Db.Query("SELECT * FROM Products WHERE Id=@p0", productId);
+            if (t.Rows.Count == 0) return;
+            DataRow p = t.Rows[0];
+            if (record) PushDraft("إضافة علبة");
+            DataGridViewRow row = null;
+            foreach (DataGridViewRow r in grid.Rows)
+                if (PackOf(r) == barcode && Convert.ToInt32(r.Cells["Id"].Value) == productId) row = r;
+            if (row != null)
+            {
+                row.Cells["Qty"].Value = (Db.Num(Convert.ToString(row.Cells["Qty"].Value)) + boxes).ToString("0.##", Inv);
+                row.Cells["Price"].Value = packPriceInv.ToString("0.####", Inv);
+                row.Cells["Pieces"].Value = pieces.ToString("0.##", Inv);
+            }
+            else
+            {
+                int idx = grid.Rows.Add(productId, Convert.ToString(p["Name"]) + " — علبة " + pieces.ToString("0.##", Inv), boxes.ToString("0.##", Inv),
+                                        packPriceInv.ToString("0.####", Inv), "", Db.D(p["Stock"]).ToString("0.##", Inv),
+                                        (PurchaseCost(p) * pieces).ToString("0.####", Inv), "", "", "");
+                row = grid.Rows[idx];
+                row.Cells["Pack"].Value = barcode;
+                row.Cells["Pieces"].Value = pieces.ToString("0.##", Inv);
+            }
+            ScrollTo(row.Index);
+            Recalc();
+            Status("علبة \"" + p["Name"] + "\": " + Db.Num(Convert.ToString(row.Cells["Qty"].Value)).ToString("0.##", Inv) + " × " + pieces.ToString("0.##", Inv) +
+                   " قطعة — سعر القطعة " + Packs.Money(pieces > 0 ? packPriceInv / pieces : 0, cmbCur.Text) + ".", false);
+            if (record) PriceAlert(row);
+        }
+
+        /// <summary>
+        /// تنبيه عند إضافة سطر مشتريات أو تعديل سعره: صنف سعر مبيعه ثابت وتغيّر سعر شرائه، أو ربح أقل من الحد (من الإعدادات).
+        /// "تحديث سعر المبيع" يحفظ نسبة الربح المختارة في السطر وتُطبَّق عند حفظ الفاتورة فقط.
+        /// </summary>
+        void PriceAlert(DataGridViewRow r)
+        {
+            if (sale || r == null || r.Index < 0 || r.DataGridView == null) return;
+            double unitInv = Db.Num(Convert.ToString(r.Cells["Price"].Value)) / PiecesOf(r);
+            if (unitInv <= 0) return;
+            string key = unitInv.ToString("0.####", Inv) + cmbCur.Text;
+            if (Convert.ToString(r.Cells["Alerted"].Value) == key) return;    // نفس السعر نُبّه عليه سابقاً
+            r.Cells["Alerted"].Value = key;
+            DataTable t = Db.Query("SELECT * FROM Products WHERE Id=@p0", Convert.ToInt32(r.Cells["Id"].Value));
+            if (t.Rows.Count == 0) return;
+            DataRow p = t.Rows[0];
+            double margin = p["Margin"] is DBNull ? -1 : Db.D(p["Margin"]), sell = Db.D(p["SellPrice"]);
+            bool fixedPrice = margin < 0 && sell > 0;
+            if (margin < 0 && !fixedPrice) return;       // لم يُسعَّر بعد: يأخذ 15% عند الحفظ
+            double unitSyp = cmbCur.Text == "USD" ? unitInv * Db.Rate : unitInv;
+            double oldSyp = Db.D(p["CostPrice"]) * (Convert.ToString(p["CostCurrency"]) == "USD" ? Db.Rate : 1);
+            bool changed = oldSyp > 0 && Math.Abs(unitSyp - oldSyp) > Math.Max(0.01, oldSyp * 0.001);
+            double sellAfter = fixedPrice ? sell : Packs.Round5(unitSyp * (1 + margin));
+            double mAfter = sellAfter / unitSyp - 1;
+            bool low = mAfter < Db.MinMargin - 1e-9;
+            if (!(fixedPrice && changed) && !low) { r.Cells["Reprice"].Value = ""; return; }
+            string name = Convert.ToString(p["Name"]);
+            using (var d = new PriceAlertDialog(name, oldSyp, unitSyp, sell, fixedPrice, margin, mAfter, changed))
+            {
+                if (d.ShowDialog(this) == DialogResult.OK)
+                {
+                    r.Cells["Reprice"].Value = d.ChosenMargin.ToString(Inv);
+                    Status("عند حفظ الفاتورة: سعر مبيع \"" + name + "\" يصير " + Packs.Round5(unitSyp * (1 + d.ChosenMargin)).ToString("N0") +
+                           " ل.س (ربح " + (d.ChosenMargin * 100).ToString("0.##") + "%).", false);
+                }
+                else
+                {
+                    r.Cells["Reprice"].Value = "";
+                    Status("سعر مبيع \"" + name + "\" يبقى كما هو.", false);
+                }
+            }
+            txtBarcode.Focus();
         }
 
         /// <summary>صنف يُسعَّر عند البيع (رصيد، بزورات): يُطلب المبلغ، ويُجمع مع سطره إن كان في الفاتورة.</summary>
@@ -655,6 +806,14 @@ namespace ShopManager
                     double cost = f.Length > 2 && f[2].Trim() != "" ? Db.Num(f[2]) : -1;
                     if (key == "" || qty <= 0) continue;
                     DataTable t = Db.Query("SELECT * FROM Products WHERE Barcode=@p0 OR Name=@p0 LIMIT 1", key);
+                    DataRow pk = t.Rows.Count == 0 ? Packs.Find(key) : null;
+                    if (pk != null)          // باركود علبة: الكمية بالعلب، والسعر (إن وُجد) سعر العلبة
+                    {
+                        double pp = cost >= 0 ? cost : ToInvoiceCur(Db.D(pk["PackCost"]), Convert.ToString(pk["Currency"]));
+                        AddPackLine(key, Convert.ToInt32(pk["ProductId"]), Db.D(pk["Pieces"]), pp, qty, false);
+                        added++;
+                        continue;
+                    }
                     if (t.Rows.Count == 0)   // اسم محفوظ سابقاً لهذا المورد
                         t = Db.Query("SELECT p.* FROM ProductAliases a JOIN Products p ON p.Id=a.ProductId WHERE a.Norm=@p0 LIMIT 1", TextUtil.Norm(key));
                     if (t.Rows.Count > 0) { AddProduct(t.Rows[0], qty, cost, false); added++; }
@@ -767,7 +926,9 @@ namespace ShopManager
                   "CASE WHEN IFNULL(si.ProductId,0)=0 THEN '" + KindFree + "' WHEN IFNULL(p.OpenPrice,0)=1 THEN '" + KindOpen + "' ELSE '' END AS Kind, " +
                   "IFNULL(si.Gift,0) AS Gift, IFNULL(p.SellPrice,0) AS SellNow " +
                   "FROM SaleItems si LEFT JOIN Products p ON p.Id=si.ProductId WHERE si.SaleId=@p0 ORDER BY si.Id"
-                : "SELECT pi.ProductId, IFNULL(pr.Name,'(صنف محذوف)') AS Name, pi.Qty, pi.UnitCost AS Price, IFNULL(pr.Stock,0) AS Stock, 0 AS Cost, '' AS Kind FROM PurchaseItems pi LEFT JOIN Products pr ON pr.Id=pi.ProductId WHERE pi.PurchaseId=@p0 ORDER BY pi.Id", editId);
+                : "SELECT pi.ProductId, IFNULL(pr.Name,'(صنف محذوف)') AS Name, pi.Qty, pi.UnitCost AS Price, IFNULL(pr.Stock,0) AS Stock, 0 AS Cost, '' AS Kind, " +
+                  "IFNULL(pi.PackBarcode,'') AS Pack, IFNULL(pi.PackPieces,0) AS Pieces " +
+                  "FROM PurchaseItems pi LEFT JOIN Products pr ON pr.Id=pi.ProductId WHERE pi.PurchaseId=@p0 ORDER BY pi.Id", editId);
 
             busy = true;
             try
@@ -778,6 +939,19 @@ namespace ShopManager
                     double q = Db.D(r["Qty"]), price = Db.D(r["Price"]), stock = Db.D(r["Stock"]);
                     double shownStock = sale ? stock + q : stock;          // المخزون المتاح لو أُلغيت هذه الفاتورة
                     string kind = Convert.ToString(r["Kind"]);
+                    // سطر علبة محفوظ بالقطع: يُعرض بالعلب كما أُدخل
+                    string pack = sale ? "" : Convert.ToString(r["Pack"]);
+                    double pcs = sale ? 0 : Db.D(r["Pieces"]);
+                    if (pack != "" && pcs > 0)
+                    {
+                        double boxPrice = price * pcs;
+                        int pi = grid.Rows.Add(r["ProductId"] is DBNull ? 0 : r["ProductId"], Convert.ToString(r["Name"]) + " — علبة " + pcs.ToString("0.##", Inv),
+                                               (q / pcs).ToString("0.##", Inv), boxPrice.ToString("0.####", Inv), "", stock.ToString("0.##", Inv),
+                                               boxPrice.ToString("0.####", Inv), "", "", "", "");
+                        grid.Rows[pi].Cells["Pack"].Value = pack;
+                        grid.Rows[pi].Cells["Pieces"].Value = pcs.ToString("0.##", Inv);
+                        continue;
+                    }
                     grid.Rows.Add(r["ProductId"] is DBNull ? 0 : r["ProductId"], Convert.ToString(r["Name"]), q.ToString("0.##", Inv), price.ToString("0.##", Inv), "",
                                   kind == "" ? shownStock.ToString("0.##", Inv) : "—", sale ? "" : price.ToString("0.##", Inv),
                                   kind, kind == KindFree ? Db.D(r["Cost"]).ToString("0.##", Inv) : "",
@@ -818,7 +992,11 @@ namespace ShopManager
         {
             var d = new Draft { Party = cmbParty.Text, Discount = txtDiscount.Text, Paid = txtPaid.Text, InvNo = txtInvNo.Text };
             foreach (DataGridViewRow r in grid.Rows)
-                d.Rows.Add(new object[] { r.Cells["Id"].Value, r.Cells["Name"].Value, r.Cells["Qty"].Value, r.Cells["Price"].Value, r.Cells["Total"].Value, r.Cells["Stock"].Value, r.Cells["Prev"].Value, r.Cells["Kind"].Value, r.Cells["Cost"].Value, r.Cells["CostSyp"].Value, r.Cells["Gift"].Value });
+            {
+                var v = new object[grid.Columns.Count];       // كل الأعمدة بترتيبها (ومنها المخفية)
+                for (int i = 0; i < v.Length; i++) v[i] = r.Cells[i].Value;
+                d.Rows.Add(v);
+            }
             return d;
         }
 
@@ -1007,8 +1185,13 @@ namespace ShopManager
                 string kind = KindOf(r);
                 if (sale && kind == "" && q > Db.Num(Convert.ToString(r.Cells["Stock"].Value))) overStock = true;
                 bool gift = sale && IsGift(r);
-                lines.Add(new Line { Id = Convert.ToInt32(r.Cells["Id"].Value), Name = Convert.ToString(r.Cells["Name"].Value), Kind = kind, Qty = q, Price = gift ? 0 : p,
-                                     Prev = Db.Num(Convert.ToString(r.Cells["Prev"].Value)), Cost = Db.Num(Convert.ToString(r.Cells["Cost"].Value)), Gift = gift });
+                // سطر العلبة يُحفظ بالقطع: الكمية × عدد القطع، والسعر ÷ عدد القطع
+                double pcs = sale ? 1 : PiecesOf(r);
+                string rep = Convert.ToString(r.Cells["Reprice"].Value);
+                lines.Add(new Line { Id = Convert.ToInt32(r.Cells["Id"].Value), Name = Convert.ToString(r.Cells["Name"].Value), Kind = kind, Qty = q * pcs, Price = gift ? 0 : p / pcs,
+                                     Prev = Db.Num(Convert.ToString(r.Cells["Prev"].Value)) / pcs, Cost = Db.Num(Convert.ToString(r.Cells["Cost"].Value)), Gift = gift,
+                                     Pack = sale ? "" : PackOf(r), Pieces = pcs, PackPrice = p,
+                                     Reprice = !sale && !string.IsNullOrEmpty(rep) ? Db.Num(rep) : -1 });
             }
             if (lines.Count == 0) { UI.Warn(this, "الفاتورة فارغة."); return false; }
 
@@ -1210,8 +1393,18 @@ namespace ShopManager
                         }
                         foreach (var l in lines)
                         {
-                            Db.ExecTx(c, tx, "INSERT INTO PurchaseItems(PurchaseId,ProductId,Qty,UnitCost) VALUES(@p0,@p1,@p2,@p3)",
-                                purId, l.Id, l.Qty, l.Price);
+                            Db.ExecTx(c, tx, "INSERT INTO PurchaseItems(PurchaseId,ProductId,Qty,UnitCost,PackBarcode,PackPieces) VALUES(@p0,@p1,@p2,@p3,@p4,@p5)",
+                                purId, l.Id, l.Qty, l.Price, l.Pack == "" ? null : l.Pack, l.Pack == "" ? null : (object)l.Pieces);
+                            if (l.Pack != "" && l.PackPrice > 0)
+                            {
+                                // آخر سعر للعلبة يُحفظ بعملة رابطها (يظهر عند مسحها في المرة القادمة)
+                                string linkCur = Convert.ToString(Db.ScalarTx(c, tx, "SELECT Currency FROM PackBarcodes WHERE Barcode=@p0", l.Pack));
+                                double back = linkCur == cur || linkCur == "" ? l.PackPrice : (cur == "SYP" ? l.PackPrice / rate : l.PackPrice * prate);
+                                Db.ExecTx(c, tx, "UPDATE PackBarcodes SET PackCost=@p0, Currency=@p1 WHERE Barcode=@p2", back, linkCur == "" ? cur : linkCur, l.Pack);
+                            }
+                            // "تحديث سعر المبيع" من تنبيه السعر: نسبة الربح الجديدة، فيُحسب سعر المبيع منها في السطر التالي
+                            if (l.Reprice > 0 && l.Price > 0)
+                                Db.ExecTx(c, tx, "UPDATE Products SET Margin=@p0 WHERE Id=@p1", l.Reprice, l.Id);
                             // صنف بلا سعر بيع ونسبته -1 (لم يُسعَّر بعد) يُسعَّر بالنسبة الافتراضية 15% (@p5).
                             // في SQLite كل التعابير تقرأ القيم القديمة للصف، فشرط "غير مسعّر" يُحسب قبل التحديث.
                             Db.ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)+@p0, CostPrice=CASE WHEN @p1>0 THEN @p1 ELSE CostPrice END, CostCurrency=CASE WHEN @p1>0 THEN @p2 ELSE CostCurrency END, " +

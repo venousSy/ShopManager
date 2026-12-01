@@ -150,6 +150,13 @@ namespace ShopManager
                 WaitForScan("✓ الباركود " + code + " مسجّل مسبقاً على: " + t.Rows[0]["Name"]);
                 return;
             }
+            string pack = Packs.OwnerText(code);
+            if (pack != null)
+            {
+                System.Media.SystemSounds.Asterisk.Play();
+                WaitForScan("✓ الباركود " + code + " مسجّل باركودَ " + pack + " (من فاتورة المشتريات).");
+                return;
+            }
             pending = code;
             lblPrompt.Text = "② الباركود " + code + " جديد: اكتب اسم الصنف ثم Enter (أو F2 لمنتج جديد)";
             lblPrompt.ForeColor = Color.FromArgb(160, 80, 0);

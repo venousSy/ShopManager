@@ -313,7 +313,8 @@ namespace ShopManager
                 if (r != except && Live(r) && Convert.ToString(r["Barcode"]).Trim() == code) return Convert.ToString(r["Name"]);
             object id = except != null && Live(except) && !(except["Id"] is DBNull) ? except["Id"] : -1;
             object hit = Db.Scalar("SELECT Name FROM Products WHERE Barcode=@p0 AND Id<>@p1", code, id);
-            return hit == null || hit is DBNull ? null : Convert.ToString(hit);
+            if (hit != null && !(hit is DBNull)) return Convert.ToString(hit);
+            return Packs.OwnerText(code);     // باركود علبة/كرتونة مربوط بصنف
         }
 
         /// <summary>نافذة "إضافة منتج": كل منتج يُحفظ في القاعدة فوراً ويظهر في الجدول دون المساس بالتعديلات غير المحفوظة.</summary>

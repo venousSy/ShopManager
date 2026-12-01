@@ -293,6 +293,12 @@ namespace ShopManager
         }
 
         /// <summary>عدد الأيام بلا حركة قبل تجميد الدين. الافتراضي 20.</summary>
+        /// <summary>أقل نسبة ربح (من سعر الشراء) قبل التنبيه في فاتورة المشتريات، كسراً: 0.08 = 8%.</summary>
+        public static double MinMargin
+        {
+            get { double v = Num(Get("min_margin", "8")); return (v < 0 ? 8 : v) / 100.0; }
+        }
+
         public static int FreezeDays
         {
             get { int v = (int)Num(Get("freeze_days", "20")); return v <= 0 ? 20 : v; }
@@ -522,6 +528,20 @@ namespace ShopManager
                 Exec("CREATE TRIGGER IF NOT EXISTS tr_" + t + "_user AFTER INSERT ON " + t + " WHEN NEW.UserId IS NULL BEGIN " +
                      "UPDATE " + t + " SET UserId=(SELECT CAST(V AS INTEGER) FROM Settings WHERE K='session_user') WHERE Id=NEW.Id; END");
             }
+
+            // باركود العلبة/الكرتونة: يُربط بالصنف المفرد مع عدد القطع وآخر سعر للعلبة وعملته.
+            // المخزون والأسعار تبقى بالقطعة؛ سطر المشتريات يحفظ القطع وسعر القطعة، ومعه باركود العلبة وعدد قطعها لعرضه بالعلب عند التعديل.
+            Exec("CREATE TABLE IF NOT EXISTS PackBarcodes(Barcode TEXT PRIMARY KEY, ProductId INTEGER NOT NULL, Pieces REAL NOT NULL, PackCost REAL DEFAULT 0, Currency TEXT DEFAULT 'SYP')");
+            Exec("CREATE INDEX IF NOT EXISTS ix_packbarcodes_product ON PackBarcodes(ProductId)");
+            bool hasPack = false;
+            foreach (DataRow r in Query("PRAGMA table_info(PurchaseItems)").Rows)
+                if (Convert.ToString(r["name"]) == "PackBarcode") hasPack = true;
+            if (!hasPack)
+            {
+                Exec("ALTER TABLE PurchaseItems ADD COLUMN PackBarcode TEXT");
+                Exec("ALTER TABLE PurchaseItems ADD COLUMN PackPieces REAL");
+            }
+            Exec("INSERT OR IGNORE INTO Settings(K,V) VALUES('min_margin','8')");
 
             Exec("INSERT OR IGNORE INTO Settings(K,V) VALUES('shop_name','اسم المحل')");
             Exec("INSERT OR IGNORE INTO Settings(K,V) VALUES('shop_phone','')");
