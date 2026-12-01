@@ -138,6 +138,8 @@ namespace ShopManager
         {
             string c = "OLD.\"" + col + "\" IS NOT NEW.\"" + col + "\"";
             if (table == "Products" && col == "Stock") c = "(" + c + " AND " + AutoStockOff + ")";
+            // تعبئة "أضافه" بعد الإضافة مباشرة (مشغّل tr_X_user) ليست تعديلاً؛ تغييره بعد ذلك يُسجَّل
+            if (col == "UserId") c = "(" + c + " AND OLD.\"UserId\" IS NOT NULL)";
             return c;
         }
 
