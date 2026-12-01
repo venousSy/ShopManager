@@ -52,7 +52,8 @@ namespace ShopManager
             dtTo.Format = DateTimePickerFormat.Short;
             dtFrom.Margin = new Padding(4, 10, 4, 0);
             dtTo.Margin = new Padding(4, 10, 4, 0);
-            dtFrom.Value = new DateTime(Clock.Today.Year, Clock.Today.Month, 1);
+            // المبيعات: من أول الشهر. المشتريات قليلة: آخر 3 أشهر (في أول أيام الشهر كان السجل يظهر فارغاً)
+            dtFrom.Value = sales ? new DateTime(Clock.Today.Year, Clock.Today.Month, 1) : Clock.Today.AddMonths(-3);
             dtTo.Value = Clock.Today;
             txtSearch.Width = 220;
             txtSearch.Margin = new Padding(4, 10, 4, 0);

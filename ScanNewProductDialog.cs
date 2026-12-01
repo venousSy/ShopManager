@@ -115,11 +115,11 @@ namespace ShopManager
             row("النوع", mode, null);
             row("اسم المنتج", txtName, singleRows);
             note(lblName, singleRows);
-            row("الصنف الرئيسي", cmbGroup, variantRows);
+            row("الصنف الرئيسي", Host(cmbGroup), variantRows);
             row("التفريعة", txtFlavor, variantRows);
             note(lblGroup, variantRows);
             row("تفريعات أخرى\n(اختياري، كل\nواحدة بسطر)", txtOthers, variantRows);
-            row("القسم (اختياري)", cmbCat, null);
+            row("القسم (اختياري)", Host(cmbCat), null);
             row("سعر الشراء", cost, null);
             row("سعر البيع (ل.س)", txtSell, null);
             note(lblPrice, null);
@@ -163,6 +163,20 @@ namespace ShopManager
                 f.Focus();
                 if (f is TextBox t) t.SelectionStart = t.TextLength;
             };
+        }
+
+        /// <summary>
+        /// قائمة قابلة للكتابة داخل لوحة خاصة بها. كل تغيير نص في النافذة (الملاحظات تحت الخانات تتغيّر مع كل حرف)
+        /// يعيد ترتيب الجدول فيُعاد ضبط حجم كل خانة فيه، والقائمة عندها يُعاد ضبط ارتفاع قائمتها المنسدلة،
+        /// وويندوز يردّ بتبديل النص المكتوب بأول اسم مطابق محدَّداً كله، فيمحوه الحرف التالي (يضيع أول الاسم).
+        /// داخل اللوحة لا يمسّها الترتيب ما دام حجم اللوحة لم يتغيّر.
+        /// </summary>
+        static Control Host(ComboBox c)
+        {
+            var p = new Panel { Height = c.PreferredHeight + 2, MinimumSize = new Size(0, c.PreferredHeight + 2) };
+            c.Dock = DockStyle.Top;
+            p.Controls.Add(c);
+            return p;
         }
 
         bool Variant => rbVariant.Checked;
