@@ -1552,6 +1552,9 @@ namespace ShopManager
             {
                 try
                 {
+                    // سجل التعديلات: تغيّر المخزون هنا نتيجة الفاتورة فلا يُسجَّل؛ تغيّر الأسعار والدفعات وأسطر الفاتورة القديمة يُسجَّل باسمها
+                    string kind = sale ? "فاتورة بيع " : "فاتورة مشتريات ";
+                    var tag = Audit.Tag(c, tx, editId > 0 ? "تعديل " + kind + editId : kind + "جديدة", true);
                     int partyId = party == "" ? 0 : GetOrCreateParty(c, tx, party);
                     object pid = partyId == 0 ? (object)null : partyId;
                     double rate = Db.Rate;
@@ -1584,6 +1587,7 @@ namespace ShopManager
                             Db.ExecTx(c, tx, "INSERT INTO Sales(Date,CustomerId,Total,Discount,Net,Paid,Remaining,PrevBalance) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7)",
                                 now, pid, sub, disc, net, paid, rem, prevToStore);
                             saleId = Db.LastId(c, tx);
+                            tag.Rename(kind + saleId);
                         }
                         foreach (var l in lines)
                         {
@@ -1657,6 +1661,7 @@ namespace ShopManager
                             Db.ExecTx(c, tx, "INSERT INTO Purchases(Date,SupplierId,InvoiceNo,Currency,Rate,Total,Discount,Net,Paid,Remaining,NetSYP,PaidSYP,RemainingSYP) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10,@p11,@p12)",
                                 now, pid, txtInvNo.Text.Trim(), cur, prate, sub, disc, net, paid, rem, net * prate, paid * prate, rem * prate);
                             purId = Db.LastId(c, tx);
+                            tag.Rename(kind + purId);
                         }
                         foreach (var l in lines)
                         {
@@ -1688,6 +1693,7 @@ namespace ShopManager
                         }
                         lastId = (int)purId;
                     }
+                    tag.Close();
                     tx.Commit();
                     lastRemaining = sale ? rem : 0;
                     lastChanged = 0;

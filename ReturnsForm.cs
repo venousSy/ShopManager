@@ -244,6 +244,7 @@ namespace ShopManager
             {
                 try
                 {
+                    var tag = Audit.Tag(c, tx, "مرتجع " + (sale ? "مبيعات" : "مشتريات") + " على الفاتورة " + curId, true);
                     object pid = partyId == 0 ? (object)null : partyId;
                     if (sale)
                         Db.ExecTx(c, tx, "INSERT INTO SaleReturns(Date,SaleId,CustomerId,Total,DebtReduction,RefundCash) VALUES(@p0,@p1,@p2,@p3,@p4,@p5)", now, curId, pid, total, debt, cash);
@@ -264,6 +265,7 @@ namespace ShopManager
                             Db.ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)-@p0 WHERE Id=@p1", lines[i][1], prodId);
                         }
                     }
+                    tag.Close();
                     tx.Commit();
                 }
                 catch (Exception ex) { tx.Rollback(); UI.Warn(this, "تعذّر الحفظ: " + ex.Message); return; }

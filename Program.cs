@@ -24,10 +24,16 @@ namespace ShopManager
             if (!SingleInstance.Claim()) return;                 // البرنامج شغال: تظهر نسخته من جانب الساعة بدل نسخة ثانية
             if (!System.IO.File.Exists(Db.DbPath)) Db.Init();   // جهاز جديد: ملف فارغ قبل الاستلام أو الرفع الأول
             if (!Shift.Startup()) return;                        // استلام ملف البيانات إن كانت المزامنة مفعّلة
-            Db.Init();
+            Audit.StartSession(SyncConfig.Load().Machine);       // سجل التعديلات: الجهاز، ولا مستخدم قبل الدخول
+            using (Audit.Scope("صيانة تلقائية عند التشغيل"))
+                Db.Init();
             Shift.EnsureStarted(SyncConfig.Load());
-            if (!LoginForm.Run()) return;                        // اسم المستخدم + رمز من 4 أرقام
-            Application.Run(new MainForm());
+            try
+            {
+                if (!LoginForm.Run()) return;                    // اسم المستخدم + رمز من 4 أرقام
+                Application.Run(new MainForm());
+            }
+            finally { Audit.EndSession(); }                      // ما يُعدَّل على الملف بعد الإغلاق = "خارج البرنامج"
         }
 
         /// <summary>يسجّل الخطأ في errors.log بجانب البرنامج ويعرض موضعه بدقة، دون إغلاق البرنامج.</summary>

@@ -16,6 +16,8 @@ namespace ShopManager
             f.RightToLeft = RightToLeft.Yes;
             f.RightToLeftLayout = true;
             f.Font = new Font("Segoe UI", 11);
+            // سجل التعديلات: عنوان النافذة النشطة يُحفظ مع كل تعديل ("من أي شاشة")
+            f.Activated += (s, e) => Audit.Screen(f.Text);
             // زر التصغير يعمل كالمعتاد (ينزل إلى شريط المهام). كان هنا اعتراض يحوّل التصغير
             // إلى "نصف الشاشة على اليسار"، فلم يكن يمكن تصغير البرنامج ولا صفحاته.
         }
@@ -237,7 +239,8 @@ namespace ShopManager
         {
             if (st.Count == 0) return null;
             var e = st.Peek();
-            e.Value();          // إن فشل التراجع يبقى في المكدّس ليمكن إعادة المحاولة بعد إصلاح السبب
+            using (Audit.Scope("تراجع: " + e.Key))
+                e.Value();      // إن فشل التراجع يبقى في المكدّس ليمكن إعادة المحاولة بعد إصلاح السبب
             st.Pop();
             return e.Key;
         }

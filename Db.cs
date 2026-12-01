@@ -105,7 +105,8 @@ namespace ShopManager
 
         public static void Set(string key, string val)
         {
-            Exec("INSERT OR REPLACE INTO Settings(K,V) VALUES(@p0,@p1)", key, val);
+            // UPSERT لا INSERT OR REPLACE: يصل التعديل كـ UPDATE فيرى سجل التعديلات القيمة القديمة
+            Exec("INSERT INTO Settings(K,V) VALUES(@p0,@p1) ON CONFLICT(K) DO UPDATE SET V=excluded.V", key, val);
         }
 
         /// <summary>سعر صرف الدولار بالليرة.</summary>
@@ -129,6 +130,7 @@ namespace ShopManager
         /// </summary>
         public static int RecalcPrices(double rate)
         {
+            using (Audit.Scope("إعادة تسعير أصناف الدولار بعد تغيير سعر الصرف"))
             return Exec("UPDATE Products SET SellPrice = ROUND(CostPrice*(1+Margin)*@p0/5.0)*5 WHERE CostCurrency='USD' AND IFNULL(Margin,-1)>=0 AND IFNULL(CostPrice,0)>0", rate);
         }
 
@@ -244,6 +246,7 @@ namespace ShopManager
             {
                 try
                 {
+                    var tag = Audit.Tag(c, tx, "إلغاء فاتورة " + (sale ? "بيع " : "مشتريات ") + id, true);
                     long returns = Convert.ToInt64(ScalarTx(c, tx, sale ? "SELECT COUNT(*) FROM SaleReturns WHERE SaleId=@p0" : "SELECT COUNT(*) FROM PurchaseReturns WHERE PurchaseId=@p0", id));
                     if (returns > 0)
                         throw new InvalidOperationException("على هذه الفاتورة مرتجعات. ألغِ المرتجع من صفحة المرتجعات أولاً ثم ألغِ الفاتورة.");
@@ -258,6 +261,7 @@ namespace ShopManager
                         ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)" + (sale ? "+" : "-") + "@p0 WHERE Id=@p1", it.Value, it.Key);
                     if (sale) { ExecTx(c, tx, "DELETE FROM SaleItems WHERE SaleId=@p0", id); ExecTx(c, tx, "DELETE FROM Sales WHERE Id=@p0", id); }
                     else { ExecTx(c, tx, "DELETE FROM PurchaseItems WHERE PurchaseId=@p0", id); ExecTx(c, tx, "DELETE FROM Purchases WHERE Id=@p0", id); }
+                    tag.Close();
                     tx.Commit();
                 }
                 catch { tx.Rollback(); throw; }
@@ -271,6 +275,7 @@ namespace ShopManager
             {
                 try
                 {
+                    var tag = Audit.Tag(c, tx, "إعادة فاتورة " + (sale ? "بيع" : "مشتريات") + " ملغاة", true);
                     foreach (DataRow r in hdr.Rows) InsertRow(c, tx, sale ? "Sales" : "Purchases", r);
                     foreach (DataRow r in items.Rows)
                     {
@@ -278,6 +283,7 @@ namespace ShopManager
                         double q = D(r["Qty"]);
                         ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)" + (sale ? "-" : "+") + "@p0 WHERE Id=@p1", q, Convert.ToInt32(r["ProductId"]));
                     }
+                    tag.Close();
                     tx.Commit();
                 }
                 catch { tx.Rollback(); throw; }
@@ -325,8 +331,10 @@ namespace ShopManager
         {
             DataTable t = Query(Sql.StaleDebts(), "-" + FreezeDays + " day");
             string today = Clock.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            foreach (DataRow r in t.Rows)
-                Exec("UPDATE Customers SET Frozen=1, FrozenDate=@p1 WHERE Id=@p0", Convert.ToInt32(r["Id"]), today);
+            if (t.Rows.Count > 0)
+                using (Audit.Scope("تجميد تلقائي للديون بلا حركة منذ " + FreezeDays + " يوماً"))
+                    foreach (DataRow r in t.Rows)
+                        Exec("UPDATE Customers SET Frozen=1, FrozenDate=@p1 WHERE Id=@p0", Convert.ToInt32(r["Id"]), today);
             return t;
         }
 
@@ -338,6 +346,7 @@ namespace ShopManager
             {
                 try
                 {
+                    var tag = Audit.Tag(c, tx, "إلغاء مرتجع " + (sale ? "مبيعات " : "مشتريات ") + id, true);
                     var items = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<int, double>>();
                     string sel = sale ? "SELECT ProductId, Qty FROM SaleReturnItems WHERE ReturnId=@p0" : "SELECT ProductId, Qty FROM PurchaseReturnItems WHERE ReturnId=@p0";
                     using (var cmd = Cmd(c, sel, new object[] { id }, tx))
@@ -349,6 +358,7 @@ namespace ShopManager
                         ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)" + (sale ? "-" : "+") + "@p0 WHERE Id=@p1", it.Value, it.Key);
                     if (sale) { ExecTx(c, tx, "DELETE FROM SaleReturnItems WHERE ReturnId=@p0", id); ExecTx(c, tx, "DELETE FROM SaleReturns WHERE Id=@p0", id); }
                     else { ExecTx(c, tx, "DELETE FROM PurchaseReturnItems WHERE ReturnId=@p0", id); ExecTx(c, tx, "DELETE FROM PurchaseReturns WHERE Id=@p0", id); }
+                    tag.Close();
                     tx.Commit();
                 }
                 catch { tx.Rollback(); throw; }
@@ -362,12 +372,14 @@ namespace ShopManager
             {
                 try
                 {
+                    var tag = Audit.Tag(c, tx, "إعادة مرتجع " + (sale ? "مبيعات" : "مشتريات") + " ملغى", true);
                     foreach (DataRow r in hdr.Rows) InsertRow(c, tx, sale ? "SaleReturns" : "PurchaseReturns", r);
                     foreach (DataRow r in items.Rows)
                     {
                         InsertRow(c, tx, sale ? "SaleReturnItems" : "PurchaseReturnItems", r);
                         ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)" + (sale ? "+" : "-") + "@p0 WHERE Id=@p1", D(r["Qty"]), Convert.ToInt32(r["ProductId"]));
                     }
+                    tag.Close();
                     tx.Commit();
                 }
                 catch { tx.Rollback(); throw; }
@@ -562,6 +574,9 @@ namespace ShopManager
             Exec("UPDATE Products SET Margin=0.15, SellPrice=CASE WHEN IFNULL(CostPrice,0)>0 THEN " +
                  "ROUND(CostPrice*1.15*(CASE WHEN CostCurrency='USD' THEN IFNULL((SELECT CAST(V AS REAL) FROM Settings WHERE K='rate'),1) ELSE 1 END)/5.0)*5 ELSE 0 END " +
                  "WHERE IFNULL(Margin,-1)<0 AND IFNULL(SellPrice,0)<=0");
+
+            // سجل التعديلات: آخر خطوة، بعد كل الترحيلات (المشغّلات تُبنى من أعمدة الجداول الحالية)
+            Audit.Install();
         }
     }
 }

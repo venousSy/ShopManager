@@ -45,6 +45,8 @@ namespace ShopManager
             {
                 try
                 {
+                    // المخزون ينقص بما بيع فعلاً قبل إدخال الصنف: نتيجة البيع لا تعديل يدوي
+                    var tag = Audit.Tag(c, tx, "ربط مبيعات الباركود " + barcode + " بالصنف " + pname, true);
                     var rows = new List<object[]>();
                     using (var cmd = Db.Cmd(c, "SELECT Id, SaleId, Name, Qty, IFNULL(Gift,0) FROM SaleItems WHERE Barcode=@p0 AND IFNULL(ProductId,0)=0", new object[] { barcode }, tx))
                     using (var rd = cmd.ExecuteReader())
@@ -68,6 +70,7 @@ namespace ShopManager
                     double net = sold - returned;
                     if (Math.Abs(net) > 1e-9)
                         Db.ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)-@p0 WHERE Id=@p1", net, productId);
+                    tag.Close();
                     tx.Commit();
                 }
                 catch { tx.Rollback(); throw; }
