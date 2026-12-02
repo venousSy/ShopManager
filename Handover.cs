@@ -53,7 +53,11 @@ namespace ShopManager
         string CloudDb { get { return Path.Combine(Folder, "shop.db"); } }
         string TicketFile { get { return Path.Combine(Folder, "handover.json"); } }
         string ConflictsDir { get { return Path.Combine(Folder, "conflicts"); } }
-        string BackupsDir { get { return Path.Combine(Path.GetDirectoryName(LocalDb), "backups"); } }
+        /// <summary>نسخ الاستلام فقط، في مجلد خاص بها داخل backups. باقي النسخ في backups (قبل التحديث وغيرها) لا يلمسها البرنامج أبداً.</summary>
+        string ReceiveBackupsDir { get { return Path.Combine(Path.GetDirectoryName(LocalDb), "backups", "receive"); } }
+        const int KeepReceiveBackups = 20;
+        static readonly System.Text.RegularExpressions.Regex ReceiveBackupName =
+            new System.Text.RegularExpressions.Regex(@"^shop_\d{8}_\d{6}\.db$");
 
         static readonly JsonSerializerOptions Json = new JsonSerializerOptions { WriteIndented = true };
 
@@ -160,11 +164,15 @@ namespace ShopManager
         void BackupLocal()
         {
             if (!File.Exists(LocalDb)) return;
-            Directory.CreateDirectory(BackupsDir);
-            SnapshotDb(LocalDb, Path.Combine(BackupsDir, "shop_" + Stamp() + ".db"));
-            var old = new List<string>(Directory.GetFiles(BackupsDir, "shop_*.db"));
+            Directory.CreateDirectory(ReceiveBackupsDir);
+            SnapshotDb(LocalDb, Path.Combine(ReceiveBackupsDir, "shop_" + Stamp() + ".db"));
+            // نُبقي آخر 20 نسخة استلام. لا يُحذف إلا ملف من هذا المجلد واسمه بالشكل shop_yyyyMMdd_HHmmss.db بالضبط،
+            // فترتيب الأسماء هو ترتيب التاريخ (الأقدم أولاً)
+            var old = new List<string>();
+            foreach (var f in Directory.GetFiles(ReceiveBackupsDir, "shop_*.db"))
+                if (ReceiveBackupName.IsMatch(Path.GetFileName(f))) old.Add(f);
             old.Sort(StringComparer.Ordinal);
-            for (int i = 0; i < old.Count - 20; i++) { try { File.Delete(old[i]); } catch { } }   // آخر 20 نسخة تكفي
+            for (int i = 0; i < old.Count - KeepReceiveBackups; i++) { try { File.Delete(old[i]); } catch { } }
         }
 
         static string Safe(string s)
