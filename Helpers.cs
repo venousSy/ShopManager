@@ -96,11 +96,12 @@ namespace ShopManager
             {
                 UI.Rtl(f);
                 f.Text = title;
-                f.Width = 460; f.Height = 190;
+                int lblH = Math.Max(50, 26 + 22 * label.Split('\n').Length);   // سطر واحد = 50 كما كان
+                f.Width = 460; f.Height = 140 + lblH;
                 f.FormBorderStyle = FormBorderStyle.FixedDialog;
                 f.StartPosition = FormStartPosition.CenterParent;
                 f.MaximizeBox = false; f.MinimizeBox = false;
-                var lbl = new Label { Text = label, Dock = DockStyle.Top, Height = 50, Padding = new Padding(10) };
+                var lbl = new Label { Text = label, Dock = DockStyle.Top, Height = lblH, Padding = new Padding(10) };
                 var txt = new TextBox { Text = def, Dock = DockStyle.Top, Font = new Font("Segoe UI", 14) };
                 var ok = new Button { Text = "موافق", DialogResult = DialogResult.OK, Dock = DockStyle.Bottom, Height = 40 };
                 f.Controls.Add(ok);

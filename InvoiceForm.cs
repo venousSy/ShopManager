@@ -1552,12 +1552,19 @@ namespace ShopManager
             foreach (var l in lines) sub += l.Qty * l.Price;
             double disc = Db.Num(txtDiscount.Text);
             double net = Math.Max(sub - disc, 0);
-            // فاتورة البيع لزبون مسمّى لا تُحفظ قبل إدخال المدفوع صراحةً (ولو 0 للبيع بالدين)
-            if (NeedsPaid && string.IsNullOrWhiteSpace(txtPaid.Text))
+            // فاتورة البيع لزبون مسمّى تحتاج المدفوع صراحةً (ولو 0 للبيع بالدين):
+            // إن تُرك فارغاً تظهر نافذة لإدخاله فوراً، وبعد "موافق" يكمل الحفظ والطباعة كالمعتاد
+            while (NeedsPaid && string.IsNullOrWhiteSpace(txtPaid.Text))
             {
-                UI.Warn(this, "أدخل المبلغ المدفوع قبل حفظ الفاتورة.\n(اكتب 0 إن كانت الفاتورة كلها دَيناً)");
-                txtPaid.Focus();
-                return false;
+                string s = Prompt.Ask("المبلغ المدفوع",
+                    "صافي الفاتورة: " + net.ToString("N0") + " ل.س — كم دفع \"" + cmbParty.Text.Trim() + "\"؟\n(اكتب 0 إن كانت الفاتورة كلها دَيناً)");
+                if (s == null) { txtPaid.Focus(); return false; }   // أُغلقت النافذة: لا حفظ
+                if (!System.Text.RegularExpressions.Regex.IsMatch(s, "[0-9٠-٩۰-۹]"))
+                {
+                    if (s.Trim() != "") UI.Warn(this, "اكتب رقماً فقط.");
+                    continue;
+                }
+                txtPaid.Text = Db.Num(s).ToString("0.##", Inv);
             }
             double paid = string.IsNullOrWhiteSpace(txtPaid.Text) ? net : Db.Num(txtPaid.Text);
             string party = ResolveParty(cmbParty.Text.Trim());
