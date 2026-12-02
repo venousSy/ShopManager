@@ -36,11 +36,7 @@ namespace ShopManager
             }
             try
             {
-                using (var wb = new XLWorkbook())
-                {
-                    foreach (var s in sheets) WriteSheet(wb, s);
-                    wb.SaveAs(path);
-                }
+                SaveTo(path, sheets);
             }
             catch (IOException)
             {
@@ -52,6 +48,16 @@ namespace ShopManager
             {
                 try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
                 catch (Exception ex) { UI.Warn(owner, "تعذّر فتح الملف: " + ex.Message); }
+            }
+        }
+
+        /// <summary>حفظ بلا أي نافذة (للتقارير التلقائية). يرمي IOException إن كان الملف مفتوحاً في إكسل.</summary>
+        public static void SaveTo(string path, params ExcelSheet[] sheets)
+        {
+            using (var wb = new XLWorkbook())
+            {
+                foreach (var s in sheets) WriteSheet(wb, s);
+                wb.SaveAs(path);
             }
         }
 

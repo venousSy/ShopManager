@@ -54,7 +54,8 @@ namespace ShopManager
             WindowState = FormWindowState.Maximized;
 
             // ---- شريط الاختيار ----
-            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 62, Padding = new Padding(8), BackColor = Color.FromArgb(235, 242, 250) };
+            // AutoSize: إن ضاقت الشاشة ونزلت الأزرار لسطر ثانٍ يكبر الشريط بدل أن يخفيها
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, MinimumSize = new Size(0, 62), Padding = new Padding(8), BackColor = Color.FromArgb(235, 242, 250) };
             cmbKind.Items.AddRange(new object[] { "يوم عمل", "أسبوع (الأحد ← السبت)", "شهر", "فترة محددة" });
             bar.Controls.Add(UI.Lbl("التقرير:")); bar.Controls.Add(cmbKind);
             bar.Controls.Add(lblFrom); bar.Controls.Add(dtFrom);
@@ -63,6 +64,11 @@ namespace ShopManager
             bar.Controls.Add(Btn("التالي", () => Step(1)));
             bar.Controls.Add(Btn("الحالي", GoNow));
             bar.Controls.Add(Btn("تحديث", Reload));
+            bar.Controls.Add(new Label { Width = 18 });
+            bar.Controls.Add(Btn("طباعة", () => Output(() => PerfOutput.Print(this, rep, false))));
+            bar.Controls.Add(Btn("معاينة الطباعة", () => Output(() => PerfOutput.Print(this, rep, true))));
+            bar.Controls.Add(Btn("واتساب", () => Output(() => PerfOutput.SendWhatsApp(this, rep))));
+            bar.Controls.Add(Btn("Excel", () => Output(() => PerfOutput.SaveExcel(this, rep))));
 
             // ---- العنوان: الفترة والمجموع، وتحته حدود الوقت بالضبط ----
             lblTitle.Dock = DockStyle.Top; lblTitle.Height = 44; lblTitle.Padding = new Padding(14, 8, 14, 0);
@@ -189,6 +195,16 @@ namespace ShopManager
         }
 
         PerfKind Kind { get { return (PerfKind)Math.Max(0, cmbKind.SelectedIndex); } }
+
+        /// <summary>طباعة/واتساب/إكسل للتقرير المعروض. الخطأ يظهر كرسالة ولا يغلق الشاشة.</summary>
+        void Output(Action act)
+        {
+            if (rep == null) return;
+            Cursor = Cursors.WaitCursor;
+            try { act(); }
+            catch (Exception ex) { UI.Warn(this, "تعذّر إخراج التقرير: " + ex.Message); }
+            finally { Cursor = Cursors.Default; }
+        }
 
         void Step(int dir)
         {

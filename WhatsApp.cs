@@ -42,7 +42,8 @@ namespace ShopManager
             }
         }
 
-        public static void Send(IWin32Window owner, Bitmap img, string phone, string what, string fileName)
+        /// <param name="noPhoneHint">ما يُقال للمستخدم إن لم يكن هناك رقم (الافتراضي: افتح محادثة الزبون).</param>
+        public static void Send(IWin32Window owner, Bitmap img, string phone, string what, string fileName, string noPhoneHint = null)
         {
             string file = "";
             try
@@ -74,7 +75,7 @@ namespace ShopManager
             string num = NormalizePhone(phone);
             Audit.Event("إرسال واتساب", what + (num != "" ? " إلى الرقم " + phone : " (بلا رقم مسجّل)"), "App", null, what);
             UI.Info(owner, "صورة " + what + " جاهزة ومنسوخة." + "\n\n" +
-                (num != "" ? "سيُفتح واتساب على محادثة الرقم " + phone + "." : "سيُفتح واتساب: افتح محادثة الزبون (رقمه غير مسجّل في البرنامج؛ تقدر تضيفه من الزبائن ← تعديل).") +
+                (num != "" ? "سيُفتح واتساب على محادثة الرقم " + phone + "." : "سيُفتح واتساب: " + (noPhoneHint ?? "افتح محادثة الزبون (رقمه غير مسجّل في البرنامج؛ تقدر تضيفه من الزبائن ← تعديل).")) +
                 "\nبعدها اضغط Ctrl+V داخل المحادثة ثم إرسال." +
                 (file != "" ? "\n\nالصورة محفوظة أيضاً في مجلد whatsapp بجانب البرنامج." : ""));
             if (!Open(num))
