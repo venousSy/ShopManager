@@ -51,6 +51,7 @@ namespace ShopManager
             AddBtn(panel, "الصلاحية", Color.FromArgb(190, 90, 20), null, Keys.None, () => Open(new ExpiryForm()));
             AddBtn(panel, "أفضل الأصناف للفترة", Color.FromArgb(40, 120, 70), Perm.Profits, Keys.None, () => Open(new TopItemsForm()));
             AddBtn(panel, "التقارير والأرباح  (F6)", Color.FromArgb(0, 110, 110), Perm.Profits, Keys.F6, () => Open(new ReportsForm()));
+            AddBtn(panel, "تقارير الأداء", Color.FromArgb(30, 110, 150), Perm.Reports, Keys.None, () => Open(new PerformanceForm()));
             AddBtn(panel, "الإعدادات  (F7)", Color.FromArgb(80, 80, 80), Perm.Admin, Keys.F7, () => Open(new SettingsForm()));
             AddBtn(panel, "سجل الورديات", Color.FromArgb(100, 40, 90), Perm.Profits, Keys.None, () => Open(new ShiftsLogForm()));
             AddBtn(panel, "سجل التعديلات", Color.FromArgb(70, 70, 110), Perm.Audit, Keys.None, () => Open(new AuditLogForm()));
