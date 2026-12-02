@@ -572,7 +572,8 @@ namespace ShopManager
             {
                 string k = Convert.ToString(r[CKey]);
                 bool fold = IsFoldKey(k);
-                if (r[CBalSyp] is DBNull || (k == AutoKey && autoExpanded)) continue;
+                // سطر «حساب مُصفّى سابق» لا يُطبع ولا يُرسل: رصيده صفر، فالكشف يبدأ من أول حركة بعد التصفير
+                if (r[CBalSyp] is DBNull || k == AutoKey) continue;
                 var row = new WhatsApp.StmtRow
                 {
                     Date = Convert.ToString(r[CDate]),
