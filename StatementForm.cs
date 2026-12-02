@@ -517,11 +517,21 @@ namespace ShopManager
         }
 
         /// <summary>طباعة الكشف كما يظهر (مثل صورة واتساب) على طابعة الإيصالات.</summary>
-        void PrintStatement(bool preview)
+        void PrintStatement(bool preview, IWin32Window owner = null)
         {
             var rows = ImageRows();
-            if (rows.Count == 0) { UI.Info(this, "لا توجد حركات في هذا الكشف."); return; }
-            StatementPrinter.Print(this, name, rows, finalSyp, preview);
+            if (rows.Count == 0) { UI.Info(owner ?? this, "لا توجد حركات في هذا الكشف."); return; }
+            StatementPrinter.Print(owner ?? this, name, rows, finalSyp, preview);
+        }
+
+        /// <summary>
+        /// يطبع كشف حساب الزبون مباشرة دون فتح الشاشة، كما يطبعه زر «طباعة الكشف» (نفس الطيّات والإخفاء).
+        /// يُستدعى بعد تسجيل دفعة من الزبون ليأخذ الكشف وصلاً فوراً.
+        /// </summary>
+        public static void PrintCustomer(IWin32Window owner, int customerId, string name)
+        {
+            using (var f = new StatementForm("C", customerId, name))
+                f.PrintStatement(false, owner);
         }
 
         /// <summary>

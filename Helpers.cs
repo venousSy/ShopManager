@@ -588,17 +588,24 @@ namespace ShopManager
             if (!PayDialog.Ask(customer ? "دفعة من زبون" : "دفعة لمورد", info, !customer, defCur, balUsd, balSyp, out amount, out cur)) return 0;
             if (amount <= 0) { UI.Warn(owner, "المبلغ غير صحيح."); return 0; }
             double rate = cur == "USD" ? Db.Rate : 1;
+            long pid;
             using (var c = Db.Open())
             using (var tx = c.BeginTransaction())
             {
                 Db.ExecTx(c, tx, "INSERT INTO Payments(Date,PartyType,PartyId,Amount,Note,Currency,Rate) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6)",
                     Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture),
                     customer ? "C" : "S", id, amount, "", cur, rate);
-                long pid = Db.LastId(c, tx);
+                pid = Db.LastId(c, tx);
                 tx.Commit();
                 if (customer) Db.Unfreeze(id);     // أي دفعة تعيد الدين المجمّد إلى الجاري
-                return pid;
             }
+            // الزبون واقف أمامنا: يُطبع له كشف حسابه بعد الدفعة فوراً، وصلاً بما دفع
+            if (customer)
+            {
+                try { StatementForm.PrintCustomer(owner, id, name); }
+                catch (Exception ex) { UI.Warn(owner, "سُجّلت الدفعة، لكن تعذّرت طباعة الكشف: " + ex.Message); }
+            }
+            return pid;
         }
     }
 }
