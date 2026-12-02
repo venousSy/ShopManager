@@ -633,6 +633,9 @@ namespace ShopManager
                  "ROUND(CostPrice*1.15*(CASE WHEN CostCurrency='USD' THEN IFNULL((SELECT CAST(V AS REAL) FROM Settings WHERE K='rate'),1) ELSE 1 END)/5.0)*5 ELSE 0 END " +
                  "WHERE IFNULL(Margin,-1)<0 AND IFNULL(SellPrice,0)<=0");
 
+            // اختصارات فاتورة البيع (رصيد، بذر، عرق بلدي بأحجامه): أول تشغيل فقط
+            QuickKeys.Seed();
+
             // سجل التعديلات: آخر خطوة، بعد كل الترحيلات (المشغّلات تُبنى من أعمدة الجداول الحالية)
             Audit.Install();
         }

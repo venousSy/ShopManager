@@ -244,6 +244,13 @@ namespace ShopManager
                 btnGift.Click += (a, b) => ToggleGift();
                 if (!Session.Can(Perm.Discount)) { btnGift.Enabled = false; btnGift.Text = "هدية (تحتاج صلاحية الخصم)"; }
                 top.Controls.Add(btnGift);
+                // أزرار الاختصارات (رصيد، بذر، عرق...) تُبنى من الإعدادات وتتجدد عند تعديلها
+                quickPanel.AutoSize = true; quickPanel.WrapContents = false; quickPanel.Margin = new Padding(0);
+                top.Controls.Add(quickPanel);
+                BuildQuickButtons();
+                Action onQuick = () => { if (!IsDisposed && IsHandleCreated) BeginInvoke(new Action(BuildQuickButtons)); };
+                QuickKeys.Changed += onQuick;
+                Disposed += (a, b) => QuickKeys.Changed -= onQuick;
             }
 
             top.Controls.Add(UI.Lbl(sale ? "الزبون:" : "المورد:"));
@@ -378,6 +385,51 @@ namespace ShopManager
             l.BackColor = Color.White;
             l.Margin = new Padding(4, 4, 8, 0);
             l.Text = "0";
+        }
+
+        // ---------------- اختصارات الأصناف (من الإعدادات) ----------------
+        readonly FlowLayoutPanel quickPanel = new FlowLayoutPanel();
+
+        void BuildQuickButtons()
+        {
+            quickPanel.SuspendLayout();
+            foreach (Control c in quickPanel.Controls) c.Dispose();
+            quickPanel.Controls.Clear();
+            foreach (var q in QuickKeys.All)
+            {
+                var qk = q;
+                var b = new Button { Text = qk.Label + " (" + QuickKeys.Format(qk.Key) + ")", AutoSize = true, Margin = new Padding(4, 6, 4, 0), BackColor = Color.FromArgb(255, 244, 214), TabStop = false };
+                b.Click += (a, e) => RunQuick(qk);
+                quickPanel.Controls.Add(b);
+            }
+            quickPanel.ResumeLayout();
+        }
+
+        /// <summary>صنف واحد: يُضاف مباشرة (والمفتوح السعر يسأل عن المبلغ). أكثر من صنف: نافذة اختيار الحجم.</summary>
+        void RunQuick(QuickKey q)
+        {
+            if (grid.IsCurrentCellInEditMode) grid.EndEdit();
+            var t = Db.Query("SELECT * FROM Products WHERE Id IN (" + string.Join(",", q.Ids) + ")");
+            if (t.Rows.Count == 0) { Status("أصناف اختصار \"" + q.Label + "\" غير موجودة (حُذفت؟). عدّلها من الإعدادات ← اختصارات فاتورة البيع.", true); txtBarcode.Focus(); return; }
+            DataRow pick = null;
+            if (t.Rows.Count == 1) pick = t.Rows[0];
+            else
+                using (var d = new QuickPickDialog(q, t))
+                    if (d.ShowDialog(this) == DialogResult.OK)
+                        foreach (DataRow r in t.Rows) if (Convert.ToInt32(r["Id"]) == d.SelectedId) pick = r;
+            if (pick != null) { Status("", false); AddProduct(pick); }
+            txtBarcode.Focus();
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            // قبل KeyDown: Alt+رقم لا يصل لـ KeyDown بثبات (يذهب لمعالجة الحروف المختصرة في ويندوز)
+            if (sale && (keyData & Keys.KeyCode) != Keys.None)
+            {
+                var q = QuickKeys.Find(keyData);
+                if (q != null) { RunQuick(q); return true; }
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
         }
 
         void OnFormKeyDown(object sender, KeyEventArgs e)
@@ -1228,7 +1280,10 @@ namespace ShopManager
                 cmbParty.Text = editPartyName;
                 double disc = Db.D(hr["Discount"]);
                 txtDiscount.Text = disc > 0 ? disc.ToString("0.##", Inv) : "";
-                txtPaid.Text = (Db.D(hr["Paid"]) + editExtraAmt).ToString("0.##", Inv);
+                // زبون نقدي (بلا اسم): نترك المدفوع فارغاً = "كامل"، فيتبع صافي الفاتورة بعد التعديل
+                // بدل أن يبقى على المبلغ القديم. الزبون المسمّى والمشتريات يبقى لهما المبلغ المحفوظ.
+                if (sale && editPartyName.Trim() == "" && editExtraAmt == 0) txtPaid.Clear();
+                else txtPaid.Text = (Db.D(hr["Paid"]) + editExtraAmt).ToString("0.##", Inv);
             }
             finally { busy = false; }
             UpdatePrev();

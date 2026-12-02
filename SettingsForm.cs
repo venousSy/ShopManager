@@ -105,14 +105,15 @@ namespace ShopManager
             btnTestReceipt.Click += (a, b) => InvoicePrinter.PreviewReceipt();
             var btnUsers = new Button { Text = "المستخدمون والصلاحيات" };
             btnUsers.Click += (a, b) => { using (var f = new UsersForm()) f.ShowDialog(this); };
+            var btnQuick = new Button { Text = "اختصارات فاتورة البيع (رصيد، بذر، عرق...)" };
+            btnQuick.Click += (a, b) => { using (var f = new QuickKeysForm()) f.ShowDialog(this); };
 
-            // الأزرار الأربعة في عمودين بدل أربعة أسطر متتالية (توفير ارتفاع)
-            var grid = new TableLayoutPanel { Dock = DockStyle.Top, Height = 92, ColumnCount = 2, RowCount = 2, Padding = new Padding(0) };
+            // الأزرار في عمودين بدل أسطر متتالية (توفير ارتفاع)
+            var grid = new TableLayoutPanel { Dock = DockStyle.Top, Height = 138, ColumnCount = 2, RowCount = 3, Padding = new Padding(0) };
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            grid.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-            grid.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-            foreach (var b in new[] { btnUsers, btnBackup, btnTestReceipt, btnUndo })
+            for (int i = 0; i < 3; i++) grid.RowStyles.Add(new RowStyle(SizeType.Percent, 33.3f));
+            foreach (var b in new[] { btnUsers, btnBackup, btnTestReceipt, btnUndo, btnQuick })
             {
                 b.AutoSize = false; b.Dock = DockStyle.Fill; b.Margin = new Padding(2);
                 grid.Controls.Add(b);
