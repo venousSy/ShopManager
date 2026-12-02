@@ -18,8 +18,13 @@ namespace ShopManager
         static readonly Font Bold = new Font("Segoe UI", 12, FontStyle.Bold);
         static readonly Color HeadBack = Color.FromArgb(221, 235, 247);
         static readonly Color PeakBack = Color.FromArgb(255, 236, 179);
+        static readonly Color NoteBack = Color.FromArgb(255, 248, 225);
         static readonly Color BarColor = Color.FromArgb(91, 141, 214);
         static readonly Color BarPeak = Color.FromArgb(230, 145, 30);
+        static readonly Color Up = Color.FromArgb(0, 128, 60);
+        static readonly Color Down = Color.FromArgb(200, 40, 40);
+        static readonly Color BestBack = Color.FromArgb(220, 245, 225);
+        static readonly Color WorstBack = Color.FromArgb(252, 225, 225);
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
         readonly ComboBox cmbKind = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 210, Margin = new Padding(4, 10, 4, 0) };
@@ -28,9 +33,11 @@ namespace ShopManager
         readonly Label lblFrom = UI.Lbl("التاريخ:"), lblTo = UI.Lbl("إلى:");
         readonly Label lblTitle = new Label(), lblBounds = new Label();
         readonly TabControl tabs = new TabControl { Dock = DockStyle.Fill, RightToLeftLayout = true, Font = new Font("Segoe UI", 11) };
-        readonly TabPage pgUsers, pgHours, pgHeat;
-        readonly DataGridView gUsers = new DataGridView(), gHours = new DataGridView(), gHeat = new DataGridView();
-        readonly Label noteUsers = new Label(), notePeak = new Label(), noteHeat = new Label();
+        readonly TabPage pgUsers, pgHours, pgHeat, pgDays, pgItems, pgCompare;
+        readonly DataGridView gUsers = new DataGridView(), gMoney = new DataGridView(), gHours = new DataGridView(), gHeat = new DataGridView(),
+                              gDays = new DataGridView(), gTopAmount = new DataGridView(), gTopQty = new DataGridView(), gCompare = new DataGridView();
+        readonly Label noteUsers = new Label(), notePeak = new Label(), noteHeat = new Label(), noteDays = new Label(), noteItems = new Label(), noteCompare = new Label();
+        readonly Label capMoney = new Label(), capCompare = new Label();
         readonly bool profits = Session.Can(Perm.Profits);
 
         PerfPeriod period;
@@ -49,14 +56,13 @@ namespace ShopManager
             // ---- شريط الاختيار ----
             var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 62, Padding = new Padding(8), BackColor = Color.FromArgb(235, 242, 250) };
             cmbKind.Items.AddRange(new object[] { "يوم عمل", "أسبوع (الأحد ← السبت)", "شهر", "فترة محددة" });
-            var btnPrev = Btn("السابق", () => Step(-1));
-            var btnNext = Btn("التالي", () => Step(1));
-            var btnNow = Btn("الحالي", GoNow);
-            var btnRefresh = Btn("تحديث", Reload);
             bar.Controls.Add(UI.Lbl("التقرير:")); bar.Controls.Add(cmbKind);
             bar.Controls.Add(lblFrom); bar.Controls.Add(dtFrom);
             bar.Controls.Add(lblTo); bar.Controls.Add(dtTo);
-            bar.Controls.Add(btnPrev); bar.Controls.Add(btnNext); bar.Controls.Add(btnNow); bar.Controls.Add(btnRefresh);
+            bar.Controls.Add(Btn("السابق", () => Step(-1)));
+            bar.Controls.Add(Btn("التالي", () => Step(1)));
+            bar.Controls.Add(Btn("الحالي", GoNow));
+            bar.Controls.Add(Btn("تحديث", Reload));
 
             // ---- العنوان: الفترة والمجموع، وتحته حدود الوقت بالضبط ----
             lblTitle.Dock = DockStyle.Top; lblTitle.Height = 44; lblTitle.Padding = new Padding(14, 8, 14, 0);
@@ -64,33 +70,74 @@ namespace ShopManager
             lblBounds.Dock = DockStyle.Top; lblBounds.Height = 30; lblBounds.Padding = new Padding(14, 2, 14, 0);
             lblBounds.ForeColor = Color.DimGray; lblBounds.BackColor = HeadBack;
 
-            pgUsers = Page("المستخدمون: المبيعات وعدد الزبائن", gUsers, noteUsers, 66);
-            pgHours = Page("أوقات الذروة: كل ساعة", gHours, notePeak, 70);
-            pgHeat = Page("أوقات الذروة: أيام × ساعات", gHeat, noteHeat, 70);
-            notePeak.Dock = DockStyle.Top; notePeak.Font = Bold; notePeak.BackColor = Color.FromArgb(255, 248, 225);
-            noteHeat.Dock = DockStyle.Top; noteHeat.Font = Bold; noteHeat.BackColor = Color.FromArgb(255, 248, 225);
-            tabs.TabPages.Add(pgUsers);
-            tabs.TabPages.Add(pgHours);
+            foreach (var g in new[] { gUsers, gMoney, gHours, gHeat, gDays, gTopAmount, gTopQty, gCompare }) UI.SetupGrid(g, true);
+
+            // المستخدمون: جدول الأداء فوق، وجدول المال تحته
+            gUsers.Dock = DockStyle.Top;
+            gUsers.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.True;
+            gUsers.ColumnHeadersHeight = gUsers.ColumnHeadersDefaultCellStyle.Font.Height * 2 + 22;
+            Caption(capMoney, "المال: النقدي والدين ودفعات الزبائن والخصومات والهدايا والمرتجعات");
+            var usersBox = new Panel { Dock = DockStyle.Fill };
+            usersBox.Controls.Add(gMoney);      // يملأ الباقي
+            usersBox.Controls.Add(capMoney);    // تحت جدول الأداء
+            usersBox.Controls.Add(gUsers);      // في الأعلى (آخر ما يُضاف يُرصف أولاً)
+            pgUsers = Page("المستخدمون", usersBox, noteUsers, 66);
+
+            pgHours = Page("الذروة: كل ساعة", gHours, notePeak, 70);
+            pgHeat = Page("الذروة: أيام × ساعات", gHeat, noteHeat, 70);
+            notePeak.Dock = DockStyle.Top; notePeak.Font = Bold; notePeak.BackColor = NoteBack;
+            noteHeat.Dock = DockStyle.Top; noteHeat.Font = Bold; noteHeat.BackColor = NoteBack;
+            gHeat.Font = new Font("Segoe UI", 11);
+            gHeat.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 10, FontStyle.Bold);
+            // عناوين الساعات على سطرين («11-12» ثم «ص») كي لا تُقصّ في الأعمدة الضيقة
+            gHeat.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.True;
+            gHeat.ColumnHeadersHeight = gHeat.ColumnHeadersDefaultCellStyle.Font.Height * 2 + 20;
+
+            gDays.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.True;
+            gDays.ColumnHeadersHeight = gDays.ColumnHeadersDefaultCellStyle.Font.Height * 2 + 22;
+            pgDays = Page("يوماً بيوم", gDays, noteDays, 44);
+
+            // أفضل الأصناف: بالمبلغ يميناً، وبالكمية يساراً
+            var items = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, RightToLeft = RightToLeft.Yes };
+            items.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            items.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            items.Controls.Add(Boxed(gTopAmount, "الأعلى بالمبلغ"), 0, 0);
+            items.Controls.Add(Boxed(gTopQty, "الأعلى بالكمية"), 1, 0);
+            pgItems = Page("أفضل الأصناف", items, noteItems, 44);
+
+            Caption(capCompare, "");
+            capCompare.Height = 62;
+            var cmpBox = new Panel { Dock = DockStyle.Fill };
+            cmpBox.Controls.Add(gCompare);
+            cmpBox.Controls.Add(capCompare);
+            pgCompare = Page(profits ? "المقارنة والربح" : "المقارنة", cmpBox, noteCompare, 66);
 
             Controls.Add(tabs);
             Controls.Add(lblBounds);
             Controls.Add(lblTitle);
             Controls.Add(bar);
 
-            foreach (var g in new[] { gUsers, gHours, gHeat }) UI.SetupGrid(g, true);
-            gHeat.Font = new Font("Segoe UI", 11);
-            gHeat.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 10, FontStyle.Bold);
-            // عناوين الساعات على سطرين («11-12» ثم «ص») كي لا تُقصّ في الأعمدة الضيقة
-            gHeat.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.True;
-            gHeat.ColumnHeadersHeight = gHeat.ColumnHeadersDefaultCellStyle.Font.Height * 2 + 20;
             gUsers.DataBindingComplete += (a, b) => StyleUsers();
+            gMoney.DataBindingComplete += (a, b) => StyleSimple(gMoney, "المستخدم", 150);
             gHours.DataBindingComplete += (a, b) => StyleHours();
             gHeat.DataBindingComplete += (a, b) => StyleHeat();
+            gDays.DataBindingComplete += (a, b) => StyleDays();
+            gTopAmount.DataBindingComplete += (a, b) => StyleSimple(gTopAmount, "الصنف", 260);
+            gTopQty.DataBindingComplete += (a, b) => StyleSimple(gTopQty, "الصنف", 260);
+            gCompare.DataBindingComplete += (a, b) => StyleSimple(gCompare, "البند", 220);
             gUsers.CellFormatting += UsersFormatting;
+            gUsers.CellToolTipTextNeeded += UsersToolTip;
+            gMoney.CellFormatting += (s, e) => TotalRow(gMoney, e);
             gHours.CellFormatting += HoursFormatting;
             gHours.CellPainting += HoursPainting;
             gHeat.CellFormatting += HeatFormatting;
             gHeat.CellToolTipTextNeeded += HeatToolTip;
+            gDays.CellFormatting += DaysFormatting;
+            gCompare.CellFormatting += CompareFormatting;
+            // جداول للقراءة فقط: الخانة المحددة تلقائياً (أول خانة) لا تُلوَّن بالأزرق فوق ألوان التقرير.
+            // يُضاف بعد معالجات التنسيق أعلاه كي يأخذ الألوان النهائية.
+            foreach (var g in new[] { gUsers, gMoney, gHours, gDays, gTopAmount, gTopQty, gCompare })
+                g.CellFormatting += (s, e) => { e.CellStyle.SelectionBackColor = e.CellStyle.BackColor; e.CellStyle.SelectionForeColor = e.CellStyle.ForeColor; };
 
             loading = true;
             cmbKind.SelectedIndex = 0;
@@ -116,11 +163,27 @@ namespace ShopManager
             return b;
         }
 
-        static TabPage Page(string title, DataGridView g, Label note, int noteHeight)
+        static void Caption(Label l, string text)
+        {
+            l.Text = text; l.Dock = DockStyle.Top; l.Height = 34; l.Font = Bold;
+            l.Padding = new Padding(10, 6, 10, 0); l.BackColor = NoteBack;
+        }
+
+        static Panel Boxed(DataGridView g, string caption)
+        {
+            var p = new Panel { Dock = DockStyle.Fill, Margin = new Padding(4) };
+            var cap = new Label();
+            Caption(cap, caption);
+            p.Controls.Add(g);
+            p.Controls.Add(cap);
+            return p;
+        }
+
+        static TabPage Page(string title, Control content, Label note, int noteHeight)
         {
             var page = new TabPage(title) { RightToLeft = RightToLeft.Yes };
             note.Dock = DockStyle.Bottom; note.Height = noteHeight; note.Padding = new Padding(10, 6, 10, 0);
-            page.Controls.Add(g);
+            page.Controls.Add(content);
             page.Controls.Add(note);
             return page;
         }
@@ -168,85 +231,163 @@ namespace ShopManager
             finally { Cursor = Cursors.Default; }
 
             var t = rep.Total;
-            lblTitle.Text = period.Title + "    |    الزبائن (الفواتير): " + t.Invoices.ToString("N0") + "    |    صافي المبيعات: " + t.Revenue.ToString("N0") + " ل.س";
+            lblTitle.Text = period.Title + (rep.InProgress ? " (لم ينتهِ بعد)" : "") +
+                            "    |    الزبائن (الفواتير): " + t.Invoices.ToString("N0") + "    |    صافي المبيعات: " + t.Revenue.ToString("N0") + " ل.س";
             lblBounds.Text = (kind == PerfKind.Day ? "يوم العمل " : "الفترة ") + period.Bounds +
                              "    |    محسوب الساعة " + rep.BuiltAt.ToString("H:mm", Inv) + " من البيانات الحالية";
 
-            bool heat = kind != PerfKind.Day;
-            if (heat && !tabs.TabPages.Contains(pgHeat)) tabs.TabPages.Add(pgHeat);
-            if (!heat && tabs.TabPages.Contains(pgHeat)) tabs.TabPages.Remove(pgHeat);
+            // التبويبات حسب نوع الفترة، بترتيب ثابت؛ يبقى التبويب المفتوح مفتوحاً إن وُجد
+            bool multi = kind != PerfKind.Day;
+            var want = new List<TabPage> { pgUsers, pgHours };
+            if (multi) { want.Add(pgHeat); want.Add(pgDays); }
+            want.Add(pgItems); want.Add(pgCompare);
+            if (!want.SequenceEqual(tabs.TabPages.Cast<TabPage>()))
+            {
+                var sel = tabs.SelectedTab;
+                tabs.TabPages.Clear();
+                foreach (var pg in want) tabs.TabPages.Add(pg);
+                if (sel != null && want.Contains(sel)) tabs.SelectedTab = sel;
+            }
 
             FillUsers();
             FillHours();
-            if (heat) FillHeat();
+            if (multi) { FillHeat(); FillDays(); }
+            FillItems();
+            FillCompare();
+        }
+
+        /// <summary>تنسيق عام: أعمدة غير قابلة للترتيب، أرقام بفواصل، العمود الأول أعرض، والأعمدة المخفية تبدأ بـ «_».</summary>
+        static void StyleSimple(DataGridView g, string wide, float wideWeight)
+        {
+            foreach (DataGridViewColumn c in g.Columns)
+            {
+                c.SortMode = DataGridViewColumnSortMode.NotSortable;
+                if (c.Name.StartsWith("_")) { c.Visible = false; continue; }
+                if (c.Name == wide) { c.FillWeight = wideWeight; continue; }
+                c.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+                if (c.ValueType == typeof(double) || c.ValueType == typeof(long)) c.DefaultCellStyle.Format = "N0";
+            }
+            g.ClearSelection();
+        }
+
+        /// <summary>سطر «المجموع» (العمود المخفي _id = -1) عريض بخلفية زرقاء، و«غير معروف» (0) رمادي.</summary>
+        static void TotalRow(DataGridView g, DataGridViewCellFormattingEventArgs e)
+        {
+            if (e.RowIndex < 0 || g.Columns["_id"] == null) return;
+            var id = g.Rows[e.RowIndex].Cells["_id"].Value;
+            if (id is int && (int)id == -1) { e.CellStyle.BackColor = HeadBack; e.CellStyle.Font = Bold; }
+            else if (id is int && (int)id == 0) e.CellStyle.ForeColor = Color.Gray;
         }
 
         // ---------------- المستخدمون ----------------
 
+        const string ColVsInv = "الفواتير مقابل معدّله", ColVsNet = "المبيعات مقابل معدّله";
+
         void FillUsers()
         {
+            bool baseline = period.Kind != PerfKind.Custom;
             var t = new DataTable();
             t.Columns.Add("_id", typeof(int));
             t.Columns.Add("المستخدم", typeof(string));
             t.Columns.Add("الزبائن (الفواتير)", typeof(long));
             t.Columns.Add("صافي المبيعات", typeof(double));
             t.Columns.Add("متوسط الفاتورة", typeof(double));
-            t.Columns.Add("نقدي", typeof(double));
-            t.Columns.Add("دين", typeof(double));
-            t.Columns.Add("دفعات محصّلة", typeof(double));
-            t.Columns.Add("الخصومات", typeof(double));
-            t.Columns.Add("الهدايا", typeof(string));
-            t.Columns.Add("المرتجعات", typeof(double));
+            t.Columns.Add("ساعات البيع", typeof(string));
+            t.Columns.Add("فواتير بالساعة", typeof(string));
+            t.Columns.Add("مبيعات بالساعة", typeof(string));
+            if (baseline) { t.Columns.Add(ColVsInv, typeof(string)); t.Columns.Add(ColVsNet, typeof(string)); }
             if (profits) t.Columns.Add("الربح", typeof(double));
+
+            var m = new DataTable();
+            m.Columns.Add("_id", typeof(int));
+            m.Columns.Add("المستخدم", typeof(string));
+            m.Columns.Add("نقدي", typeof(double));
+            m.Columns.Add("دين", typeof(double));
+            m.Columns.Add("دفعات محصّلة", typeof(double));
+            m.Columns.Add("الخصومات", typeof(double));
+            m.Columns.Add("الهدايا", typeof(string));
+            m.Columns.Add("المرتجعات", typeof(double));
+
             Action<PerfUser> add = u =>
             {
                 var r = t.NewRow();
                 r["_id"] = u.Id; r["المستخدم"] = u.Name; r["الزبائن (الفواتير)"] = u.Invoices;
                 r["صافي المبيعات"] = u.Revenue; r["متوسط الفاتورة"] = Math.Round(u.Avg);
-                r["نقدي"] = u.Cash; r["دين"] = u.Credit; r["دفعات محصّلة"] = u.CustPay; r["الخصومات"] = u.Discount;
-                r["الهدايا"] = u.GiftLines == 0 ? "" : u.GiftLines + " بتكلفة " + u.GiftCost.ToString("N0");
-                r["المرتجعات"] = u.RetTotal;
+                r["ساعات البيع"] = u.SellHours > 0 ? u.SellHours.ToString("0.0", Inv) : "—";
+                r["فواتير بالساعة"] = u.HasRate ? u.InvPerHour.ToString("0.0", Inv) : "—";
+                r["مبيعات بالساعة"] = u.HasRate ? u.NetPerHour.ToString("N0") : "—";
+                if (baseline)
+                {
+                    var b = u.Baseline;
+                    r[ColVsInv] = b == null ? "—" : b.Ready ? BizDay.Change(u.Invoices, b.AvgInv) : "يتجمّع " + b.Windows + "/" + b.Needed;
+                    r[ColVsNet] = b == null ? "—" : b.Ready ? BizDay.Change(u.Net, b.AvgNet) : "يتجمّع " + b.Windows + "/" + b.Needed;
+                }
                 if (profits) r["الربح"] = u.Profit;
                 t.Rows.Add(r);
+
+                var x = m.NewRow();
+                x["_id"] = u.Id; x["المستخدم"] = u.Name;
+                x["نقدي"] = u.Cash; x["دين"] = u.Credit; x["دفعات محصّلة"] = u.CustPay; x["الخصومات"] = u.Discount;
+                x["الهدايا"] = u.GiftLines == 0 ? "" : u.GiftLines + " بتكلفة " + u.GiftCost.ToString("N0");
+                x["المرتجعات"] = u.RetTotal;
+                m.Rows.Add(x);
             };
             foreach (var u in rep.Users) add(u);
             if (rep.Users.Count > 1) add(rep.Total);
             gUsers.DataSource = t;
+            gMoney.DataSource = m;
 
-            var note = "عدد الزبائن = عدد فواتير البيع (الزبون النقدي بلا اسم لا يمكن تمييزه). الفاتورة تُحسب لمن أنشأها، والمرتجع يُخصم من بائع الفاتورة الأصلي في يوم الإرجاع.\n" +
-                       "نقدي + دين = المبيعات قبل المرتجعات. «دفعات محصّلة» = تسديد ديون قديمة، لمن استلمها. المتوسط = المبيعات قبل المرتجعات ÷ عدد الفواتير.";
-            if (rep.Users.Any(u => u.Id == 0))
-                note += " «" + Perf.UnknownUser + "» = فواتير قديمة من قبل إضافة المستخدمين.";
+            var note = "عدد الزبائن = عدد فواتير البيع. الفاتورة لمن أنشأها، والمرتجع يُخصم من بائع الفاتورة الأصلي. نقدي + دين = المبيعات قبل المرتجعات. " +
+                       "ساعات البيع = من أول فاتورة إلى آخر فاتورة في كل يوم (لا تحسب الوقت قبل أول زبون).";
+            if (baseline)
+                note += "\n«مقابل معدّله»: " + (period.Kind == PerfKind.Day ? "مقابل أيامه من نفس الوردية (صباحية/مسائية) في آخر 28 يوماً، 5 أيام على الأقل"
+                                              : period.Kind == PerfKind.Week ? "مقابل أسابيعه الأربعة السابقة، أسبوعان على الأقل" : "مقابل الشهر السابق") +
+                        (rep.InProgress ? "، حتى نفس الوقت لأن الفترة لم تنتهِ" : "") + ". مرّر الفأرة على الخانة للتفاصيل.";
+            if (rep.Users.Any(u => u.Id == 0)) note += " «" + Perf.UnknownUser + "» = فواتير قديمة من قبل إضافة المستخدمين.";
             if (profits && rep.Total.ZeroCostSales > 0.5)
                 note += "\n⚠ مبيعات بلا سعر تكلفة: " + rep.Total.ZeroCostSales.ToString("N0") + " ل.س، رِبحها محسوب كاملاً، فالربح الحقيقي أقل.";
-            noteUsers.Height = profits && rep.Total.ZeroCostSales > 0.5 ? 90 : 66;
+            noteUsers.Height = 34 + 22 * note.Count(ch => ch == '\n') + 10;
             noteUsers.Text = rep.Users.Count == 0 ? "لا توجد مبيعات في هذه الفترة." : note;
         }
 
         void StyleUsers()
         {
-            if (gUsers.Columns["_id"] != null) gUsers.Columns["_id"].Visible = false;
-            foreach (DataGridViewColumn c in gUsers.Columns)
-            {
-                c.SortMode = DataGridViewColumnSortMode.NotSortable;
-                if (c.Name == "المستخدم") { c.FillWeight = 150; continue; }
-                c.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
-                if (c.ValueType == typeof(double) || c.ValueType == typeof(long)) c.DefaultCellStyle.Format = "N0";
-            }
-            if (gUsers.Columns["صافي المبيعات"] != null) gUsers.Columns["صافي المبيعات"].DefaultCellStyle.Font = Bold;
-            if (gUsers.Columns["الزبائن (الفواتير)"] != null) gUsers.Columns["الزبائن (الفواتير)"].DefaultCellStyle.Font = Bold;
-            gUsers.ClearSelection();
+            StyleSimple(gUsers, "المستخدم", 150);
+            foreach (var n in new[] { "صافي المبيعات", "الزبائن (الفواتير)" })
+                if (gUsers.Columns[n] != null) gUsers.Columns[n].DefaultCellStyle.Font = Bold;
+            // كسر السطر بين الكلمات، لا داخل «معدّله»
+            if (gUsers.Columns[ColVsInv] != null) gUsers.Columns[ColVsInv].HeaderText = "الفواتير\nمقابل معدّله";
+            if (gUsers.Columns[ColVsNet] != null) gUsers.Columns[ColVsNet].HeaderText = "المبيعات\nمقابل معدّله";
+            // جدول الأداء بارتفاع أسطره فقط، وجدول المال يأخذ الباقي
+            gUsers.Height = gUsers.ColumnHeadersHeight + gUsers.Rows.Cast<DataGridViewRow>().Sum(r => r.Height) + 3;
         }
 
         void UsersFormatting(object sender, DataGridViewCellFormattingEventArgs e)
         {
-            if (e.RowIndex < 0 || gUsers.Columns["_id"] == null) return;
+            TotalRow(gUsers, e);
+            if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+            string col = gUsers.Columns[e.ColumnIndex].Name;
+            if (col != ColVsInv && col != ColVsNet) return;
+            string s = Convert.ToString(e.Value).Trim('‎');
+            if (s.StartsWith("+")) e.CellStyle.ForeColor = Up;
+            else if (s.StartsWith("-")) e.CellStyle.ForeColor = Down;
+            else e.CellStyle.ForeColor = Color.Gray;
+        }
+
+        void UsersToolTip(object sender, DataGridViewCellToolTipTextNeededEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0 || rep == null) return;
+            string col = gUsers.Columns[e.ColumnIndex].Name;
+            if (col != ColVsInv && col != ColVsNet) return;
             var id = gUsers.Rows[e.RowIndex].Cells["_id"].Value;
-            if (id is int && (int)id == -1) { e.CellStyle.BackColor = HeadBack; e.CellStyle.Font = Bold; }
-            else if (id is int && (int)id == 0) e.CellStyle.ForeColor = Color.Gray;
+            var u = id is int ? rep.User((int)id) : null;
+            if (u == null || u.Baseline == null) return;
+            e.ToolTipText = u.Name + " الآن: " + u.Invoices + " فاتورة، " + u.Net.ToString("N0") + " ل.س\n" + u.Baseline.Explain();
         }
 
         // ---------------- الساعات ----------------
+
+        Dictionary<string, string> userHeaders = new Dictionary<string, string>();
 
         void FillHours()
         {
@@ -282,22 +423,16 @@ namespace ShopManager
             notePeak.Text = "أزحم الساعات حسب عدد الفواتير:\n" + string.Join("    |    ", parts);
         }
 
-        Dictionary<string, string> userHeaders = new Dictionary<string, string>();
-
         void StyleHours()
         {
-            if (gHours.Columns["_h"] != null) gHours.Columns["_h"].Visible = false;
+            StyleSimple(gHours, "", 100);
             foreach (DataGridViewColumn c in gHours.Columns)
             {
-                c.SortMode = DataGridViewColumnSortMode.NotSortable;
-                c.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
-                if (c.ValueType == typeof(double) || c.ValueType == typeof(long)) c.DefaultCellStyle.Format = "N0";
                 string head;
                 if (userHeaders.TryGetValue(c.Name, out head)) c.HeaderText = head;
             }
             if (gHours.Columns["الساعة"] != null) gHours.Columns["الساعة"].FillWeight = 120;
             if (gHours.Columns["الزحمة"] != null) gHours.Columns["الزحمة"].FillWeight = 220;
-            gHours.ClearSelection();
         }
 
         void HoursFormatting(object sender, DataGridViewCellFormattingEventArgs e)
@@ -369,17 +504,14 @@ namespace ShopManager
 
         void StyleHeat()
         {
-            if (gHeat.Columns["_w"] != null) gHeat.Columns["_w"].Visible = false;
+            StyleSimple(gHeat, "اليوم", 190);
             foreach (DataGridViewColumn c in gHeat.Columns)
             {
-                c.SortMode = DataGridViewColumnSortMode.NotSortable;
-                c.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
-                int h;
-                if (c.Name.StartsWith("h") && int.TryParse(c.Name.Substring(1), NumberStyles.Integer, Inv, out h)) c.HeaderText = BizDay.HourShort(h, true);
+                c.DefaultCellStyle.Format = "";
+                int h = HeatHour(c);
+                if (h >= 0) c.HeaderText = BizDay.HourShort(h, true);
             }
-            if (gHeat.Columns["اليوم"] != null) gHeat.Columns["اليوم"].FillWeight = 190;
             if (gHeat.Columns["المجموع"] != null) gHeat.Columns["المجموع"].FillWeight = 110;
-            gHeat.ClearSelection();
         }
 
         int HeatDay(int row)
@@ -424,6 +556,177 @@ namespace ShopManager
             if (h < 0) return;
             if (d < 0) { e.ToolTipText = BizDay.HourLabel(h) + ": " + rep.HourInv[h] + " فاتورة، " + rep.HourNet[h].ToString("N0") + " ل.س"; return; }
             e.ToolTipText = BizDay.WeekdayNames[d] + " " + BizDay.HourLabel(h) + ": " + rep.HeatInv[d, h] + " فاتورة، " + rep.HeatNet[d, h].ToString("N0") + " ل.س";
+        }
+
+        // ---------------- يوماً بيوم ----------------
+
+        void FillDays()
+        {
+            var sellers = rep.Users.Where(u => u.Id != 0 && u.DaysWorked > 0).ToList();
+            var t = new DataTable();
+            t.Columns.Add("_d", typeof(DateTime));
+            t.Columns.Add("اليوم", typeof(string));
+            t.Columns.Add("الفواتير", typeof(long));
+            t.Columns.Add("المبيعات", typeof(double));
+            if (sellers.Count > 1)
+                foreach (var u in sellers)
+                {
+                    t.Columns.Add("i" + u.Id.ToString(Inv), typeof(long)).Caption = "فواتير " + u.Name;
+                    t.Columns.Add("n" + u.Id.ToString(Inv), typeof(double)).Caption = "مبيعات " + u.Name;
+                }
+            foreach (var d in rep.Days)
+            {
+                var r = t.NewRow();
+                r["_d"] = d.Date;
+                r["اليوم"] = BizDay.WeekdayNames[(int)d.Date.DayOfWeek] + " " + BizDay.ShowShort(d.Date);
+                if (!d.Future)
+                {
+                    r["الفواتير"] = d.Invoices; r["المبيعات"] = d.Net;
+                    if (sellers.Count > 1)
+                        foreach (var u in sellers)
+                        {
+                            PerfCell c;
+                            d.ByUser.TryGetValue(u.Id, out c);
+                            r["i" + u.Id.ToString(Inv)] = c != null ? c.Invoices : 0;
+                            r["n" + u.Id.ToString(Inv)] = c != null ? c.Net : 0;
+                        }
+                }
+                t.Rows.Add(r);
+            }
+            dayHeaders = t.Columns.Cast<DataColumn>().Where(c => c.Caption != c.ColumnName).ToDictionary(c => c.ColumnName, c => c.Caption);
+            best = rep.BestDay; worst = rep.WorstDay;
+            gDays.DataSource = t;
+            noteDays.Text = "المبيعات قبل المرتجعات. " +
+                            (best != null ? "الأفضل بالأخضر: " + BizDay.WeekdayNames[(int)best.Date.DayOfWeek] + " " + BizDay.ShowShort(best.Date) + " (" + best.Net.ToString("N0") + " ل.س). " : "") +
+                            (worst != null ? "الأضعف بالأحمر: " + BizDay.WeekdayNames[(int)worst.Date.DayOfWeek] + " " + BizDay.ShowShort(worst.Date) + " (" + worst.Net.ToString("N0") + " ل.س). " : "") +
+                            "الأيام التي لم تأتِ بعد فارغة.";
+        }
+
+        Dictionary<string, string> dayHeaders = new Dictionary<string, string>();
+        PerfDay best, worst;
+
+        void StyleDays()
+        {
+            StyleSimple(gDays, "اليوم", 150);
+            foreach (DataGridViewColumn c in gDays.Columns)
+            {
+                string head;
+                if (dayHeaders.TryGetValue(c.Name, out head)) c.HeaderText = head;
+            }
+        }
+
+        void DaysFormatting(object sender, DataGridViewCellFormattingEventArgs e)
+        {
+            if (e.RowIndex < 0 || gDays.Columns["_d"] == null) return;
+            var v = gDays.Rows[e.RowIndex].Cells["_d"].Value;
+            if (!(v is DateTime)) return;
+            var d = (DateTime)v;
+            if (best != null && d == best.Date) { e.CellStyle.BackColor = BestBack; e.CellStyle.Font = Bold; }
+            else if (worst != null && d == worst.Date) e.CellStyle.BackColor = WorstBack;
+            if (rep.Days.Any(x => x.Date == d && x.Future)) e.CellStyle.ForeColor = Color.Silver;
+        }
+
+        // ---------------- أفضل الأصناف ----------------
+
+        void FillItems()
+        {
+            gTopAmount.DataSource = ItemsTable(rep.TopByAmount);
+            gTopQty.DataSource = ItemsTable(rep.TopByQty);
+            noteItems.Text = rep.TopByAmount.Count == 0 ? "لا توجد مبيعات في هذه الفترة."
+                : "المبلغ قبل خصم الفاتورة والمرتجعات، وبدون الهدايا. «في فواتير» = عدد الفواتير التي فيها الصنف." + (profits ? " الربح على سعر التكلفة المسجّل." : "");
+        }
+
+        DataTable ItemsTable(List<PerfItem> list)
+        {
+            var t = new DataTable();
+            t.Columns.Add("#", typeof(long));
+            t.Columns.Add("الصنف", typeof(string));
+            t.Columns.Add("الكمية", typeof(double));
+            t.Columns.Add("المبلغ", typeof(double));
+            t.Columns.Add("في فواتير", typeof(long));
+            if (profits) t.Columns.Add("الربح", typeof(double));
+            long i = 0;
+            foreach (var it in list)
+            {
+                var r = t.NewRow();
+                r["#"] = ++i; r["الصنف"] = it.Name; r["الكمية"] = Math.Round(it.Qty, 2); r["المبلغ"] = it.Amount; r["في فواتير"] = it.Invoices;
+                if (profits) r["الربح"] = it.Profit;
+                t.Rows.Add(r);
+            }
+            return t;
+        }
+
+        // ---------------- المقارنة والربح ----------------
+
+        void FillCompare()
+        {
+            var prev = rep.Prev;
+            var p = prev.Period;
+            capCompare.Text = "مقارنة مع " + period.CompareLabel + ": " + p.RangeText +
+                              (p.Capped ? "\nحتى نفس الوقت (الساعة " + p.Until.ToString("H:mm", Inv) + " يوم " + BizDay.Show(p.Until) + ")، لأن الفترة الحالية لم تنتهِ بعد" : "");
+            capCompare.Height = p.Capped ? 62 : 34;
+            var t = new DataTable();
+            t.Columns.Add("_good", typeof(int));   // 1: الأعلى أفضل، -1: الأقل أفضل، 0: بلا لون
+            t.Columns.Add("البند", typeof(string));
+            t.Columns.Add("هذه الفترة", typeof(double));
+            t.Columns.Add("للمقارنة", typeof(double));
+            t.Columns.Add("التغيّر", typeof(string));
+            Action<string, double, double, int> row = (label, cur, old, good) =>
+            {
+                var r = t.NewRow();
+                r["_good"] = good; r["البند"] = label; r["هذه الفترة"] = Math.Round(cur); r["للمقارنة"] = Math.Round(old);
+                r["التغيّر"] = BizDay.Change(cur, old);
+                t.Rows.Add(r);
+            };
+            row("الزبائن (الفواتير)", rep.Total.Invoices, prev.Total.Invoices, 1);
+            row("صافي المبيعات (بعد المرتجعات)", rep.Total.Revenue, prev.Total.Revenue, 1);
+            row("متوسط الفاتورة", rep.Total.Avg, prev.Total.Avg, 1);
+            // كل مستخدم ظهر في إحدى الفترتين
+            var ids = rep.Users.Select(u => u.Id).Concat(prev.Users.Select(u => u.Id)).Where(id => id != 0).Distinct().ToList();
+            if (ids.Count > 1)
+                foreach (int id in ids)
+                {
+                    var a = rep.User(id); var b = prev.User(id);
+                    string name = a != null ? a.Name : b.Name;
+                    row("   " + name + ": الفواتير", a != null ? a.Invoices : 0, b != null ? b.Invoices : 0, 1);
+                    row("   " + name + ": صافي المبيعات", a != null ? a.Revenue : 0, b != null ? b.Revenue : 0, 1);
+                }
+            if (profits)
+            {
+                row("تكلفة البضاعة المباعة", rep.Total.Cogs - rep.Total.RetCost, prev.Total.Cogs - prev.Total.RetCost, 0);
+                row("مجمل الربح", rep.Total.Profit, prev.Total.Profit, 1);
+                row("المصاريف", rep.Expenses, prev.Expenses, -1);
+                row("صافي الربح (بعد المصاريف)", rep.NetProfit, prev.NetProfit, 1);
+            }
+            gCompare.DataSource = t;
+            if (gCompare.Columns["للمقارنة"] != null) gCompare.Columns["للمقارنة"].HeaderText = period.CompareLabel;
+
+            string note = "صافي المبيعات بعد المرتجعات. المتوسط = المبيعات قبل المرتجعات ÷ عدد الفواتير.";
+            if (profits)
+            {
+                note += " هامش صافي الربح: " + MarginText(rep) + " (مقابل " + MarginText(prev) + "). المصاريف مؤرّخة باليوم فقط.";
+                if (rep.Total.ZeroCostSales > 0.5)
+                    note += "\n⚠ مبيعات بلا سعر تكلفة في هذه الفترة: " + rep.Total.ZeroCostSales.ToString("N0") + " ل.س، رِبحها محسوب كاملاً.";
+            }
+            noteCompare.Text = note;
+        }
+
+        static string MarginText(PerfReport r)
+        {
+            return r.Total.Revenue > 0 ? "‎" + (r.NetProfit / r.Total.Revenue * 100).ToString("0.#", Inv) + "%‎" : "—";
+        }
+
+        void CompareFormatting(object sender, DataGridViewCellFormattingEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0 || gCompare.Columns["_good"] == null) return;
+            string label = Convert.ToString(gCompare.Rows[e.RowIndex].Cells["البند"].Value);
+            if (!label.StartsWith("   ")) e.CellStyle.Font = Bold;
+            if (gCompare.Columns[e.ColumnIndex].Name != "التغيّر") return;
+            var g = gCompare.Rows[e.RowIndex].Cells["_good"].Value;
+            int good = g is int ? (int)g : 0;
+            string s = Convert.ToString(e.Value).Trim('‎');
+            int sign = s.StartsWith("+") || s == "جديد" ? 1 : s.StartsWith("-") ? -1 : 0;
+            if (good != 0 && sign != 0) e.CellStyle.ForeColor = sign * good > 0 ? Up : Down;
         }
     }
 }
