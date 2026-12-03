@@ -231,11 +231,12 @@ namespace ShopManager
             }
             if (Math.Abs(newRate - oldRate) > 1e-9)
             {
-                int n = Db.RecalcPrices(newRate);
+                int n = Db.RecalcPrices(newRate, oldRate);
                 msg += "\nتم تحديث أسعار البيع حسب سعر الصرف الجديد (" + newRate.ToString("0.##", inv) + ") لـ " + n + " صنف. الأصناف ذات السعر الثابت لم تتغير.";
             }
             // التراجع يعيد الإعدادات وأسعار البيع التي غيّرها هذا الحفظ فقط، ولا يمسّ المخزون أو ما تغيّر بعده
-            Action undoSettings = chSettings.End(), undoProducts = chProducts.End();
+            // تراجع إعادة التسعير يُسجَّل بسطر واحد (Audit.Bulk) كإعادة التسعير نفسها
+            Action undoSettings = chSettings.End(), undoProducts = chProducts.End("تراجع: " + Db.RepriceOp, "SellPrice");
             undo.Push("حفظ الإعدادات", () => { undoSettings(); undoProducts(); });
             UI.Info(this, msg);
         }

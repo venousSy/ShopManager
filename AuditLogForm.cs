@@ -20,6 +20,9 @@ namespace ShopManager
     {
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
         const int MaxRows = 3000;
+        /// <summary>بداية اسم عملية إعادة التسعير بعد تغيير سعر الصرف (Db.RepriceOp).</summary>
+        const string RepricePrefix = "إعادة تسعير";
+        static readonly Color BulkBack = Color.FromArgb(236, 236, 236);
 
         readonly DataGridView grid = new DataGridView();
         readonly DateTimePicker dtFrom = new DateTimePicker(), dtTo = new DateTimePicker();
@@ -109,7 +112,7 @@ namespace ShopManager
         static readonly KeyValuePair<string, string>[] Types =
         {
             new KeyValuePair<string, string>("الكل", ""),
-            new KeyValuePair<string, string>("التعديل والحذف", "a.Action IN ('U','D','I')"),
+            new KeyValuePair<string, string>("التعديل والحذف", "a.Action IN ('U','D','I','B')"),
             new KeyValuePair<string, string>("الحذف والإلغاء فقط", "(a.Action='D' OR a.Op LIKE 'إلغاء%')"),
             new KeyValuePair<string, string>("الفواتير", "(a.Op LIKE '%فاتورة%' OR a.Tbl IN ('Sales','Purchases','SaleItems','PurchaseItems'))"),
             new KeyValuePair<string, string>("موافقات البائع", "a.Op LIKE 'موافقات%'"),
@@ -160,7 +163,11 @@ namespace ShopManager
                 // حساب الزبون/المورد: فواتيره ودفعاته ومرتجعاته (بالاسم المحفوظ مع كل سطر)
                 if ((recTbl == "Customers" || recTbl == "Suppliers") && recLabel != "")
                     w += " OR (a.Label=" + P(recLabel) + " AND a.Tbl IN (" + (recTbl == "Customers" ? "'Sales','Payments','SaleReturns','CustomerLedger'" : "'Purchases','Payments','PurchaseReturns'") + "))";
+                // تعديل جماعي شمل هذا الصف (السطر المختصر يحمل أرقام الصفوف في p)
+                w += " OR (a.Action='B' AND a.Tbl=" + t + " AND EXISTS (SELECT 1 FROM json_each(a.Changes,'$.p') j WHERE CAST(json_extract(j.value,'$[0]') AS TEXT)=" + k + "))";
                 where.Add(w + ")");
+                // إعادة التسعير القديمة (سطر لكل صنف): لا تُعرض أسطر الأصناف الأخرى من العملية نفسها
+                where.Add("NOT (a.Op LIKE '" + RepricePrefix + "%' AND a.Action='U' AND a.Tbl=" + t + " AND a.RowKey IS NOT " + k + ")");
             }
             else
             {
@@ -172,15 +179,39 @@ namespace ShopManager
             }
             // تعبئة "أضافه" بعد الإضافة مباشرة (سُجّلت خطأً قبل إصلاحها): ليست تعديلاً
             where.Add("NOT (a.Action='U' AND a.Changes LIKE '{\"UserId\":[null,%' AND instr(a.Changes,'],\"')=0)");
-            // أسطر التغيير الخام لعملية لها سطر مقروء تُعرض معه (النقر المزدوج)، إلا بطلب
+            // إعادة التسعير القديمة (قبل السطر المختصر: سطر لكل صنف) تُجمع بسطر واحد لكل عملية، إلا بطلب الأسطر الخام
+            bool foldOld = !chkRaw.Checked && recTbl == null;
+            var whereOld = foldOld ? new List<string>(where) : null;
+            const string oldReprice = "a.Op LIKE '" + RepricePrefix + "%' AND a.Action='U' AND a.Tbl='Products' AND a.OpId IS NOT NULL";
+            if (foldOld) where.Add("NOT (" + oldReprice + ")");
+            // أسطر التغيير الخام لعملية لها سطر مقروء تُعرض معه (النقر المزدوج)، إلا بطلب. السطر الجماعي (B) مقروء بنفسه.
             if (!chkRaw.Checked)
-                where.Add("(a.Action='E' OR a.OpId IS NULL OR NOT EXISTS (SELECT 1 FROM AuditLog e WHERE e.OpId=a.OpId AND e.Action='E'))");
+                where.Add("(a.Action IN ('E','B') OR a.OpId IS NULL OR NOT EXISTS (SELECT 1 FROM AuditLog e WHERE e.OpId=a.OpId AND e.Action='E'))");
 
             string sql = "SELECT a.Id + 0 AS AId, a.At, IFNULL(u.Name,'') AS UName, IFNULL(a.Machine,'') AS Machine, IFNULL(a.Screen,'') AS Screen, IFNULL(a.OpId,'') AS OpId, " +
                          "IFNULL(a.Op,'') AS Op, IFNULL(a.Tbl,'') AS Tbl, IFNULL(a.RowKey,'') AS RowKey, IFNULL(a.Label,'') AS Label, a.Action, IFNULL(a.Changes,'') AS Changes " +
                          "FROM AuditLog a LEFT JOIN Users u ON u.Id=a.UserId WHERE " + string.Join(" AND ", where) + " ORDER BY a.Id DESC LIMIT " + MaxRows;
             items = new List<Item>();
             foreach (DataRow r in Db.Query(sql, ps.ToArray()).Rows) items.Add(FromRow(r));
+            if (foldOld)
+            {
+                whereOld.Add(oldReprice);
+                string q = "SELECT MAX(a.Id) + 0 AS AId, MIN(a.At) AS At, IFNULL(MAX(u.Name),'') AS UName, IFNULL(MAX(a.Machine),'') AS Machine, IFNULL(MAX(a.Screen),'') AS Screen, " +
+                           "a.OpId AS OpId, MAX(a.Op) AS Op, COUNT(*) AS N FROM AuditLog a LEFT JOIN Users u ON u.Id=a.UserId WHERE " + string.Join(" AND ", whereOld) + " GROUP BY a.OpId";
+                foreach (DataRow r in Db.Query(q, ps.ToArray()).Rows)
+                {
+                    int n = Convert.ToInt32(r["N"]);
+                    var it = new Item
+                    {
+                        Id = Convert.ToInt64(r["AId"]), At = Convert.ToString(r["At"]), User = Convert.ToString(r["UName"]), Machine = Convert.ToString(r["Machine"]),
+                        Screen = Convert.ToString(r["Screen"]), OpId = Convert.ToString(r["OpId"]), Op = Convert.ToString(r["Op"]), Tbl = "Products", Action = "B",
+                        Kind = "تعديل جماعي", Record = n + " صنف",
+                        Details = "سعر البيع لـ " + n + " صنف (سُجّل قبل السطر المختصر: سطر لكل صنف) — انقر مرتين لرؤية الأصناف",
+                    };
+                    if (it.User == "") it.User = "—";
+                    items.Add(it);
+                }
+            }
 
             // الإضافات من جداولها (بلا جهاز ولا شاشة)
             bool addsOk = chkAdds.Checked && machVal == null && (typeSql == "" || ((Opt)cmbType.SelectedItem).Text == "الفواتير");
@@ -278,14 +309,14 @@ namespace ShopManager
             grid.Columns["الجهاز"].FillWeight = 45;
             grid.Columns["الشاشة"].FillWeight = 65;
             grid.Columns["العملية"].FillWeight = 95;
-            grid.Columns["النوع"].FillWeight = 40;
+            grid.Columns["النوع"].FillWeight = 58;
             grid.Columns["السجل"].FillWeight = 110;
             grid.Columns["التفاصيل"].FillWeight = 300;
             grid.Columns["التفاصيل"].DefaultCellStyle.WrapMode = DataGridViewTriState.True;
             grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCellsExceptHeaders;
             foreach (DataGridViewColumn c in grid.Columns) c.SortMode = DataGridViewColumnSortMode.NotSortable;
             lblCount.Text = shown + " سطر" + (items.Count >= MaxRows ? " (يُعرض آخر " + MaxRows + " فقط: ضيّق الفترة)" : "") +
-                            "   |   انقر مرتين على سطر لرؤية العملية كاملة بكل تفاصيلها   |   الأحمر: حذف أو رمز خاطئ، الأخضر: إضافة، الأصفر: موافقات";
+                            "   |   انقر مرتين على سطر لرؤية العملية كاملة بكل تفاصيلها   |   الأحمر: حذف أو رمز خاطئ، الأخضر: إضافة، الأصفر: موافقات، الرمادي: إعادة تسعير آلية";
         }
 
         Item ItemAt(int rowIndex)
@@ -301,7 +332,9 @@ namespace ShopManager
             var it = ItemAt(rowIndex);
             if (it == null) return;
             var st = grid.Rows[rowIndex].DefaultCellStyle;
-            if (it.Action == "D" || it.Op.StartsWith("إلغاء") || it.Op == "رمز دخول خاطئ") st.BackColor = Color.FromArgb(255, 228, 228);
+            // تعديل آلي جماعي (إعادة التسعير بعد تغيير سعر الصرف): رمادي ليتميّز عن التعديل اليدوي
+            if (it.Action == "B" || (it.Action == "U" && it.Op.StartsWith(RepricePrefix))) { st.BackColor = BulkBack; st.ForeColor = Color.DimGray; }
+            else if (it.Action == "D" || it.Op.StartsWith("إلغاء") || it.Op == "رمز دخول خاطئ") st.BackColor = Color.FromArgb(255, 228, 228);
             else if (it.Action == "A") st.BackColor = Color.FromArgb(232, 246, 232);
             else if (it.Op.StartsWith("موافقات")) st.BackColor = Color.FromArgb(255, 248, 215);
             else if (it.Action == "U" || it.Action == "I") st.BackColor = Color.FromArgb(255, 241, 226);
@@ -328,6 +361,15 @@ namespace ShopManager
             foreach (var x in list)
             {
                 sb.AppendLine("• " + x.Kind + (x.Record != "" ? " — " + x.Record : "") + (x.Action == "E" ? "" : "   (" + x.At.Substring(Math.Min(11, x.At.Length)) + ")"));
+                if (x.Action == "B" && x.Changes != "")
+                {
+                    // السطر الجماعي: كل الصفوف بأسمائها
+                    List<string> rows;
+                    try { rows = BulkLines(x, null, out string head); sb.AppendLine("     " + head); }
+                    catch { rows = new List<string> { x.Changes }; }
+                    foreach (var line in rows) sb.AppendLine("     " + line);
+                    continue;
+                }
                 foreach (var line in x.Details.Split(new[] { "؛ " }, StringSplitOptions.RemoveEmptyEntries)) sb.AppendLine("     " + line);
             }
             using (var f = new Form())
@@ -396,7 +438,29 @@ namespace ShopManager
 
         void Describe(Item it)
         {
-            it.Kind = it.Action == "U" ? "تعديل" : it.Action == "D" ? "حذف" : it.Action == "I" ? "إضافة" : it.Op == "رمز دخول خاطئ" ? "تنبيه" : "حدث";
+            it.Kind = it.Action == "U" ? "تعديل" : it.Action == "D" ? "حذف" : it.Action == "I" ? "إضافة" : it.Action == "B" ? "تعديل جماعي" : it.Op == "رمز دخول خاطئ" ? "تنبيه" : "حدث";
+            if (it.Action == "B")
+            {
+                try
+                {
+                    // في سجل صف واحد: سطر هذا الصف فقط؛ وإلا ملخص العملية
+                    string only = recTbl == it.Tbl ? recKey : null;
+                    var rows = BulkLines(it, only, out string head);
+                    if (only != null && rows.Count > 0)
+                    {
+                        it.Record = (TableAr(it.Tbl) + (recLabel != "" ? " — " + recLabel : "")).Trim();
+                        string rate = BulkRate(it);
+                        it.Details = rows[0] + (rate != "" ? " (" + rate + ")" : "");
+                    }
+                    else
+                    {
+                        it.Record = BulkCount(it) + " " + TableAr(it.Tbl);
+                        it.Details = head + " — انقر مرتين لرؤية " + (it.Tbl == "Products" ? "الأصناف" : "الصفوف");
+                    }
+                }
+                catch { it.Details = it.Changes; }
+                return;
+            }
             string tn = TableAr(it.Tbl);
             if (it.Tbl == "Settings") it.Record = "إعداد: " + (SettingNames.TryGetValue(it.Key, out string sn) ? sn : it.Key);
             else if (it.Tbl == "App") it.Record = it.Label;
@@ -432,6 +496,56 @@ namespace ShopManager
                     }
                 }
                 return (it.Action == "D" ? "حُذف — " : "") + string.Join("؛ ", parts);
+            }
+        }
+
+        // ---------------- السطر الجماعي (B): {"rate":[قبل,بعد]?, "col":"SellPrice", "n":131, "p":[[Id,قبل,بعد],...]} ----------------
+        static int BulkCount(Item it)
+        {
+            using (var doc = JsonDocument.Parse(it.Changes))
+                return doc.RootElement.TryGetProperty("n", out var n) && n.TryGetInt32(out int v) ? v : 0;
+        }
+
+        /// <summary>"سعر الصرف 160 ← 159" إن كان التعديل الجماعي بسبب تغيير سعر الصرف، وإلا فارغ.</summary>
+        static string BulkRate(Item it)
+        {
+            using (var doc = JsonDocument.Parse(it.Changes))
+            {
+                if (!doc.RootElement.TryGetProperty("rate", out var r) || r.ValueKind != JsonValueKind.Array || r.GetArrayLength() != 2) return "";
+                string a = r[0].ValueKind == JsonValueKind.Number ? r[0].GetRawText() : "—", b = r[1].ValueKind == JsonValueKind.Number ? r[1].GetRawText() : "—";
+                return "سعر الصرف " + a + " ← " + b;
+            }
+        }
+
+        /// <summary>
+        /// أسطر التعديل الجماعي مقروءة "الاسم: قبل ← بعد" مرتبة بالاسم (onlyKey: صف واحد فقط).
+        /// head: ملخص العملية، مثل "سعر البيع لـ 131 صنف، سعر الصرف 160 ← 159".
+        /// </summary>
+        List<string> BulkLines(Item it, string onlyKey, out string head)
+        {
+            using (var doc = JsonDocument.Parse(it.Changes))
+            {
+                var root = doc.RootElement;
+                string col = root.TryGetProperty("col", out var c) ? c.GetString() : "";
+                string title = Cols.TryGetValue(col, out string ct) ? ct : col;
+                int n = root.TryGetProperty("n", out var nn) && nn.TryGetInt32(out int nv) ? nv : 0;
+                string rate = BulkRate(it);
+                head = title + " لـ " + n + " " + (it.Tbl == "Products" ? "صنف" : "صف") + (rate != "" ? "، " + rate : "");
+
+                var names = it.Tbl == "Products" ? Names("Products") : new Dictionary<long, string>();
+                var outp = new List<KeyValuePair<string, string>>();
+                if (root.TryGetProperty("p", out var p) && p.ValueKind == JsonValueKind.Array)
+                    foreach (var e in p.EnumerateArray())
+                    {
+                        if (e.ValueKind != JsonValueKind.Array || e.GetArrayLength() != 3) continue;
+                        string key = e[0].GetRawText();
+                        if (onlyKey != null && key != onlyKey) continue;
+                        long id;
+                        string name = long.TryParse(key, NumberStyles.Integer, Inv, out id) && names.TryGetValue(id, out string nm) ? nm : "#" + key;
+                        string line = (onlyKey != null ? title : name) + ": " + Val(it, col, e[1]) + " ← " + Val(it, col, e[2]);
+                        outp.Add(new KeyValuePair<string, string>(name, line));
+                    }
+                return outp.OrderBy(x => x.Key, StringComparer.CurrentCulture).Select(x => x.Value).ToList();
             }
         }
 

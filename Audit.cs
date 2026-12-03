@@ -24,7 +24,13 @@ namespace ShopManager
     public static class Audit
     {
         public const string KUser = "session_user", KMachine = "session_machine", KScreen = "audit_screen",
-            KOp = "audit_op", KOpId = "audit_opid", KAutoStock = "audit_auto_stock";
+            KOp = "audit_op", KOpId = "audit_opid", KAutoStock = "audit_auto_stock", KBulk = "audit_bulk";
+
+        /// <summary>
+        /// أعمدة قد تتغيّر جماعياً (إعادة التسعير بعد تغيير سعر الصرف...). أثناء Bulk لا يُسجَّل تغيّرها صفاً صفاً
+        /// ولا تغيّر "آخر تعديل"، بل يُكتب سطر واحد مختصر للعملية كلها.
+        /// </summary>
+        static readonly HashSet<string> BulkCols = new HashSet<string> { "Products.SellPrice" };
 
         /// <summary>الجداول المراقبة، وتعبير اسم مقروء لكل صف ({R} = OLD أو NEW) ليبقى السجل مفهوماً حتى لو حُذف الأصل أو غُيّر اسمه.</summary>
         static readonly Dictionary<string, string> Tables = new Dictionary<string, string>
@@ -84,6 +90,7 @@ namespace ShopManager
         {
             Db.Exec("CREATE TABLE IF NOT EXISTS AuditLog(Id INTEGER PRIMARY KEY AUTOINCREMENT, At TEXT, UserId INTEGER, Machine TEXT, Screen TEXT, " +
                     "OpId TEXT, Op TEXT, Tbl TEXT, RowKey TEXT, Label TEXT, Action TEXT, Changes TEXT)");
+            // Action: U تعديل، D حذف، I إضافة (إعدادات)، E حدث، B تعديل جماعي (سطر واحد لعدة صفوف، انظر Bulk)
             Db.Exec("CREATE INDEX IF NOT EXISTS ix_audit_at ON AuditLog(At)");
             Db.Exec("CREATE INDEX IF NOT EXISTS ix_audit_row ON AuditLog(Tbl, RowKey)");
             Db.Exec("CREATE INDEX IF NOT EXISTS ix_audit_user ON AuditLog(UserId)");
@@ -138,6 +145,9 @@ namespace ShopManager
         {
             string c = "OLD.\"" + col + "\" IS NOT NEW.\"" + col + "\"";
             if (table == "Products" && col == "Stock") c = "(" + c + " AND " + AutoStockOff + ")";
+            // تعديل جماعي جارٍ على هذا العمود: له سطر واحد (Bulk)، ولا يُعدّ "آخر تعديل" للصف
+            if (BulkCols.Contains(table + "." + col))
+                c = "(" + c + " AND NOT EXISTS (SELECT 1 FROM Settings WHERE K='" + KBulk + "' AND instr(V,'|" + table + "." + col + "|')>0))";
             // تعبئة "أضافه" بعد الإضافة مباشرة (مشغّل tr_X_user) ليست تعديلاً؛ تغييره بعد ذلك يُسجَّل
             if (col == "UserId") c = "(" + c + " AND OLD.\"UserId\" IS NOT NULL)";
             return c;
@@ -234,7 +244,7 @@ namespace ShopManager
         {
             try
             {
-                Db.Exec("DELETE FROM Settings WHERE K IN ('" + KUser + "','" + KScreen + "','" + KOp + "','" + KOpId + "','" + KAutoStock + "')");
+                Db.Exec("DELETE FROM Settings WHERE K IN ('" + KUser + "','" + KScreen + "','" + KOp + "','" + KOpId + "','" + KAutoStock + "','" + KBulk + "')");
                 Put(KMachine, string.IsNullOrWhiteSpace(machine) ? Environment.MachineName : machine);
                 lastScreen = null;
             }
@@ -244,7 +254,7 @@ namespace ShopManager
         /// <summary>عند إغلاق البرنامج: أي تعديل على الملف بعد الإغلاق يُسجَّل "خارج البرنامج".</summary>
         public static void EndSession()
         {
-            try { Db.Exec("DELETE FROM Settings WHERE K IN ('" + KUser + "','" + KMachine + "','" + KScreen + "','" + KOp + "','" + KOpId + "','" + KAutoStock + "')"); }
+            try { Db.Exec("DELETE FROM Settings WHERE K IN ('" + KUser + "','" + KMachine + "','" + KScreen + "','" + KOp + "','" + KOpId + "','" + KAutoStock + "','" + KBulk + "')"); }
             catch { }
         }
 
@@ -468,6 +478,61 @@ namespace ShopManager
                 if (ownStock) Db.ExecTx(c, tx, "DELETE FROM Settings WHERE K='" + KAutoStock + "'");
                 if (ownOp) Db.ExecTx(c, tx, "DELETE FROM Settings WHERE K IN ('" + KOp + "','" + KOpId + "')");
                 ownOp = ownStock = false;
+            }
+        }
+
+        // ---------------- التعديل الجماعي (Action = 'B') ----------------
+        /// <summary>
+        /// تعديل عمود واحد في صفوف كثيرة بسطر سجل واحد بدل سطر لكل صف:
+        ///   var b = Audit.Bulk.Begin(c, tx, "...", "Products", "SellPrice");  ...UPDATE...;  int n = b.End(extra);  tx.Commit();
+        /// Begin يأخذ لقطة للعمود (جدول مؤقت على نفس الاتصال) ويضع علامة audit_bulk في نفس المعاملة،
+        /// فإن فشلت العملية وأُلغيت المعاملة تختفي العلامة معها ولا يبقى السجل مطفأً.
+        /// End يقارن بعد التعديل (فيشمل ما غيّرته مشغّلات أخرى كمزامنة سعر التفريعات) ويكتب:
+        ///   {"col":"SellPrice", ...extra, "n":عدد الصفوف, "p":[[Id,قبل,بعد],...]}   ولا يكتب شيئاً إن لم يتغيّر صف.
+        /// العمود يجب أن يكون في BulkCols، وإلا سُجّل صفاً صفاً أيضاً.
+        /// </summary>
+        public sealed class Bulk
+        {
+            const string Snap = "temp.audit_bulk_snap";
+            readonly SQLiteConnection c;
+            readonly SQLiteTransaction tx;
+            readonly string table, col;
+            TxTag tag;
+            bool done;
+
+            Bulk(SQLiteConnection c, SQLiteTransaction tx, string table, string col) { this.c = c; this.tx = tx; this.table = table; this.col = col; }
+
+            public static Bulk Begin(SQLiteConnection c, SQLiteTransaction tx, string op, string table, string col)
+            {
+                var b = new Bulk(c, tx, table, col);
+                b.tag = Tag(c, tx, op, false);
+                Db.ExecTx(c, tx, "DROP TABLE IF EXISTS " + Snap);
+                Db.ExecTx(c, tx, "CREATE TEMP TABLE audit_bulk_snap AS SELECT Id + 0 AS K, \"" + col + "\" AS V FROM " + table);
+                PutTx(c, tx, KBulk, "|" + table + "." + col + "|");
+                return b;
+            }
+
+            /// <summary>يكتب السطر المختصر ويزيل العلامة واللقطة. extra: كائن JSON يُضاف للسطر (مثل {"rate":[160,159]}) أو null. يعيد عدد الصفوف المتغيّرة.</summary>
+            public int End(string extra = null)
+            {
+                if (done) return 0;
+                done = true;
+                string diff = " FROM " + Snap + " s JOIN " + table + " t ON t.Id = s.K WHERE s.V IS NOT t.\"" + col + "\"";
+                int n = Convert.ToInt32(Db.ScalarTx(c, tx, "SELECT COUNT(*)" + diff));
+                if (n > 0)
+                {
+                    string body = "json_object('col','" + col + "','n'," + n + ",'p',(SELECT json_group_array(json_array(K,V,N)) FROM " +
+                                  "(SELECT s.K AS K, s.V AS V, t.\"" + col + "\" AS N" + diff + " ORDER BY s.K)))";
+                    // extra أولاً ثم الأساسي: json_patch يضيف المفاتيح الجديدة في آخر الكائن، فيبقى col/n/p في الآخر
+                    string changes = "json_patch(json(@p0)," + body + ")";
+                    Db.ExecTx(c, tx, "INSERT INTO AuditLog(At,UserId,Machine,Screen,OpId,Op,Tbl,RowKey,Label,Action,Changes) VALUES(" +
+                                     NowExpr + "," + UserExpr + "," + Setting(KMachine) + "," + Setting(KScreen) + "," + Setting(KOpId) + "," + Setting(KOp) +
+                                     ",'" + table + "',NULL,NULL,'B'," + changes + ")", string.IsNullOrEmpty(extra) ? "{}" : extra);
+                }
+                Db.ExecTx(c, tx, "DELETE FROM Settings WHERE K='" + KBulk + "'");
+                Db.ExecTx(c, tx, "DROP TABLE IF EXISTS " + Snap);
+                tag.Close();
+                return n;
             }
         }
     }

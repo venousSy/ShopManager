@@ -127,11 +127,29 @@ namespace ShopManager
         /// <summary>
         /// يعيد تسعير الأصناف المشتراة بالدولار ذات نسبة الربح بعد تغيير سعر الصرف. يعيد عدد الأصناف المحدّثة.
         /// أصناف الليرة لا يؤثر عليها سعر الصرف، فلا تُمسّ (كي لا تُقرَّب أسعارها اليدوية لأقرب 5).
+        /// يُسجَّل بسطر واحد في سجل التعديلات (Audit.Bulk) ولا يغيّر "آخر تعديل" للأصناف.
+        /// يعيد عدد الأصناف التي تغيّر سعرها فعلاً. oldRate (إن عُرف) يُحفظ في السطر ليظهر "160 ← 159".
         /// </summary>
-        public static int RecalcPrices(double rate)
+        public const string RepriceOp = "إعادة تسعير أصناف الدولار بعد تغيير سعر الصرف";
+
+        public static int RecalcPrices(double rate, double oldRate = 0)
         {
-            using (Audit.Scope("إعادة تسعير أصناف الدولار بعد تغيير سعر الصرف"))
-            return Exec("UPDATE Products SET SellPrice = ROUND(CostPrice*(1+Margin)*@p0/5.0)*5 WHERE CostCurrency='USD' AND IFNULL(Margin,-1)>=0 AND IFNULL(CostPrice,0)>0", rate);
+            using (var c = Open())
+            using (var tx = c.BeginTransaction())
+            {
+                try
+                {
+                    var b = Audit.Bulk.Begin(c, tx, RepriceOp, "Products", "SellPrice");
+                    ExecTx(c, tx, "UPDATE Products SET SellPrice = ROUND(CostPrice*(1+Margin)*@p0/5.0)*5 WHERE CostCurrency='USD' AND IFNULL(Margin,-1)>=0 AND IFNULL(CostPrice,0)>0", rate);
+                    string extra = oldRate > 0
+                        ? "{\"rate\":[" + oldRate.ToString("R", CultureInfo.InvariantCulture) + "," + rate.ToString("R", CultureInfo.InvariantCulture) + "]}"
+                        : "{\"rate\":[null," + rate.ToString("R", CultureInfo.InvariantCulture) + "]}";
+                    int n = b.End(extra);
+                    tx.Commit();
+                    return n;
+                }
+                catch { tx.Rollback(); throw; }
+            }
         }
 
         // ---------- لقطات الجداول للتراجع ----------
@@ -178,12 +196,13 @@ namespace ShopManager
 
             public static TableChange Begin(string table) { return new TableChange(table); }
 
-            /// <summary>يلتقط الحالة بعد الإجراء ويعيد عملية التراجع.</summary>
-            public Action End()
+            /// <summary>يلتقط الحالة بعد الإجراء ويعيد عملية التراجع.
+            /// bulkOp/bulkCol: إن كان الإجراء تعديلاً جماعياً لعمود (مثل إعادة التسعير) يُسجَّل التراجع عنه بسطر واحد كذلك.</summary>
+            public Action End(string bulkOp = null, string bulkCol = null)
             {
                 DataTable after = Snapshot(table);
                 string t = table; DataTable b = before;
-                return () => Revert(t, b, after);
+                return () => Revert(t, b, after, bulkOp, bulkCol);
             }
         }
 
@@ -197,7 +216,7 @@ namespace ShopManager
         }
 
         /// <summary>يعكس الفرق بين لقطتين: يحذف ما أُضيف، ويعيد ما حُذف، ويرجع قيم الأعمدة التي تغيّرت فقط.</summary>
-        public static void Revert(string table, DataTable before, DataTable after)
+        public static void Revert(string table, DataTable before, DataTable after, string bulkOp = null, string bulkCol = null)
         {
             string key = KeyOf(before);
             var b = Index(before, key);
@@ -207,6 +226,7 @@ namespace ShopManager
             {
                 try
                 {
+                    var bulk = bulkOp != null && bulkCol != null && key == "Id" ? Audit.Bulk.Begin(c, tx, bulkOp, table, bulkCol) : null;
                     // مزامنة سعر التفريعات متوقفة طوال التراجع (داخل نفس المعاملة فلا يراها أحد)
                     if (table == "Products") ExecTx(c, tx, "INSERT OR REPLACE INTO Settings(K,V) VALUES('group_sync_off','1')");
                     foreach (var kv in a)
@@ -232,6 +252,7 @@ namespace ShopManager
                         }
                     }
                     if (table == "Products") ExecTx(c, tx, "DELETE FROM Settings WHERE K='group_sync_off'");
+                    if (bulk != null) bulk.End();
                     tx.Commit();
                 }
                 catch { tx.Rollback(); throw; }
