@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO.Ports;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -14,6 +15,67 @@ namespace ShopManager
     public interface IScanTarget
     {
         void ReceiveScan(string code);
+    }
+
+    /// <summary>
+    /// الخانات التي يُسمح للماسح أن يكتب فيها (في النوافذ التي لا تستقبل الباركود بنفسها عبر IScanTarget).
+    /// الأصل المنع: أي خانة لم تُعلَّم هنا (المبالغ، الملاحظات، الإعدادات، والنوافذ الجديدة مستقبلاً) لا يُكتب فيها شيء.
+    /// </summary>
+    public static class ScanField
+    {
+        static readonly ConditionalWeakTable<Control, object> fields = new ConditionalWeakTable<Control, object>();
+        static readonly ConditionalWeakTable<DataGridView, HashSet<string>> columns = new ConditionalWeakTable<DataGridView, HashSet<string>>();
+        static readonly object Mark = new object();
+
+        /// <summary>خانة باركود: الماسح يكتب فيها ثم Enter.</summary>
+        public static T Allow<T>(T c) where T : Control { fields.AddOrUpdate(c, Mark); return c; }
+
+        /// <summary>عمود باركود في جدول (بالاسم): يُقبل الماسح والخلية الحالية فيه، تُحرَّر أو لا.</summary>
+        public static void AllowColumn(DataGridView g, string column) { columns.GetOrCreateValue(g).Add(column); }
+
+        /// <summary>
+        /// حماية خانة يكتبها الإنسان (مبلغ، مدفوع...) من ماسح مضبوط كلوحة مفاتيح (HID)، وهذا لا يمر بـ ScanRouter:
+        /// 6 أحرف متتالية كل منها بعد أقل من 20ms من سابقه = ماسح، لا إنسان (تكرار المفتاح المضغوط نفسه ≥ 33ms).
+        /// تُمسح الخانة ولا يُقبل باقي الأحرف، فيصل Enter الماسح إلى خانة فارغة يرفضها فحص المبلغ.
+        /// </summary>
+        public static void GuardTyping(TextBox t)
+        {
+            long last = 0; int run = 0;
+            t.KeyPress += (a, e) =>
+            {
+                long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                run = last != 0 && (now - last) * 1000 <= BurstMs * System.Diagnostics.Stopwatch.Frequency ? run + 1 : 1;
+                last = now;
+                if (run < BurstRun) return;
+                e.Handled = true;
+                if (run == BurstRun)
+                {
+                    t.Clear();
+                    ScanRouter.Refuse(t.FindForm(), "دخل رقم طويل بسرعة الماسح فمُسح.\nاكتب الرقم باليد.");
+                }
+            };
+        }
+
+        internal const int BurstMs = 20, BurstRun = 6;
+
+        [DllImport("user32.dll")] static extern IntPtr GetFocus();
+
+        /// <summary>المؤشر (التركيز) الآن في خانة باركود مسموحة؟</summary>
+        public static bool FocusAccepts()
+        {
+            IntPtr h = GetFocus();
+            return h != IntPtr.Zero && Accepts(Control.FromChildHandle(h));
+        }
+
+        public static bool Accepts(Control c)
+        {
+            if (c == null) return false;
+            if (fields.TryGetValue(c, out _)) return c.Enabled && c.Visible && !(c is TextBoxBase tb && tb.ReadOnly);
+            DataGridView g = c as DataGridView ?? (c as IDataGridViewEditingControl)?.EditingControlDataGridView;
+            HashSet<string> set;
+            return g != null && g.CurrentCell != null && !g.CurrentCell.ReadOnly && columns.TryGetValue(g, out set)
+                && set.Contains(g.Columns[g.CurrentCell.ColumnIndex].Name);
+        }
     }
 
     /// <summary>
@@ -189,7 +251,10 @@ namespace ShopManager
             if (active != null && !(active is MainForm))
             {
                 if (active is IScanTarget t) { t.ReceiveScan(code); return; }
-                Keyboard.Type(code);   // ربط الباركود، الأصناف، إضافة منتج...: يُكتب كما لو كان الماسح لوحة مفاتيح
+                // يُكتب كما لو كان الماسح لوحة مفاتيح، لكن فقط في خانة باركود (ربط الباركود، الأصناف، إضافة منتج...).
+                // أي خانة أخرى (مبلغ دفعة، مدفوع، خصم من الدين، سعر الصرف...) يُرفض فيها: الباركود + Enter كان يسجّل دفعة بمبلغ الباركود.
+                if (ScanField.FocusAccepts()) { Keyboard.Type(code); return; }
+                Refuse(active);
                 return;
             }
 
@@ -220,6 +285,26 @@ namespace ShopManager
             Foreground.Bring(sales);
             sales.ScanIntoNewInvoice(code);
         }
+
+        static ToolTip refuseTip;
+        public const string RefuseText = "الماسح لا يكتب في هذه الخانة.\nلإدخال باركود: ضع المؤشر في خانة الباركود ثم امسح.";
+
+        /// <summary>باركود وصل والمؤشر في خانة ليست للباركود: صوت تنبيه ورسالة صغيرة داخل النافذة نفسها، ولا يُكتب شيء.</summary>
+        internal static void Refuse(Form active, string text = RefuseText)
+        {
+            System.Media.SystemSounds.Exclamation.Play();
+            LastRefused = active;
+            if (active == null) return;
+            try
+            {
+                if (refuseTip == null) refuseTip = new ToolTip { IsBalloon = false, ToolTipIcon = ToolTipIcon.Warning, ToolTipTitle = "تنبيه" };
+                refuseTip.Show(text, active, Math.Max(10, active.ClientSize.Width / 2 - 180), 40, 3500);
+            }
+            catch { }
+        }
+
+        /// <summary>آخر نافذة رُفض فيها باركود (للفحص الآلي).</summary>
+        public static Form LastRefused { get; internal set; }
 
         static void Tip(string title, string text)
         {

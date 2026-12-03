@@ -56,6 +56,8 @@ namespace ShopManager
             cmbGroup.AutoCompleteMode = AutoCompleteMode.Suggest;     // اقتراح فقط: لا يضيف حروفاً لم تُكتب
             cmbGroup.AutoCompleteSource = AutoCompleteSource.ListItems;
             txtBar.PlaceholderText = "امسح الباركود أو اكتبه (اختياري)";
+            ScanField.Allow(txtBar);
+            ScanField.Allow(txtName);     // باركود ممسوح في خانة الاسم يُنقل لخانة الباركود عند Enter
             txtSell.PlaceholderText = "يُحسب من سعر الشراء، أو اكتبه";
             foreach (DataRow r in Db.Query("SELECT DISTINCT Category FROM Products WHERE IFNULL(Category,'')<>'' ORDER BY Category").Rows)
                 cmbCat.Items.Add(Convert.ToString(r[0]));

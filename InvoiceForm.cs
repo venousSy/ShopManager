@@ -317,6 +317,8 @@ namespace ShopManager
             txtPaid.Width = 130; txtPaid.Font = new Font("Segoe UI", 14); txtPaid.PlaceholderText = "(كامل)";
             txtDiscount.TextChanged += (a, b) => Recalc();
             txtPaid.TextChanged += (a, b) => Recalc();
+            ScanField.GuardTyping(txtDiscount);     // ماسح بوضع لوحة المفاتيح لا يكتب مبلغاً
+            ScanField.GuardTyping(txtPaid);
             bottom.Controls.Add(UI.Lbl("المجموع:")); bottom.Controls.Add(lblSub);
             bottom.Controls.Add(UI.Lbl("الخصم:")); bottom.Controls.Add(txtDiscount);
             bottom.Controls.Add(UI.Lbl("الصافي:")); bottom.Controls.Add(lblNet);
@@ -855,6 +857,7 @@ namespace ShopManager
             string s = Prompt.Ask(name, "المبلغ المطلوب من الزبون لـ \"" + name + "\" (ل.س):");
             double amount = s == null ? 0 : Db.Num(s);
             if (amount <= 0) { if (s != null) Status("لم يُضف \"" + name + "\": اكتب مبلغاً أكبر من صفر.", true); txtBarcode.Focus(); return; }
+            if (Money.TooBig(amount)) { UI.Warn(this, Money.TooBigText(amount)); Status("لم يُضف \"" + name + "\".", true); txtBarcode.Focus(); return; }
             if (record) PushDraft("إضافة صنف");
             foreach (DataGridViewRow r in grid.Rows)
             {
@@ -1570,9 +1573,12 @@ namespace ShopManager
                     if (s.Trim() != "") UI.Warn(this, "اكتب رقماً فقط.");
                     continue;
                 }
+                if (Money.TooBig(Db.Num(s))) { UI.Warn(this, Money.TooBigText(Db.Num(s))); continue; }
                 txtPaid.Text = Db.Num(s).ToString("0.##", Inv);
             }
             double paid = Money.R(string.IsNullOrWhiteSpace(txtPaid.Text) ? net : Db.Num(txtPaid.Text));
+            // المدفوع يُكتب باليد: رقم بطول باركود فيه غلط (يصير دفعة زائدة بمبلغ خيالي)
+            if (Money.TooBig(paid) && !Money.TooBig(net)) { UI.Warn(this, "المدفوع: " + Money.TooBigText(paid)); txtPaid.Focus(); txtPaid.SelectAll(); return false; }
             string party = ResolveParty(cmbParty.Text.Trim());
             lastExtra = 0; lastExtraPayId = 0;
             double extra = 0;

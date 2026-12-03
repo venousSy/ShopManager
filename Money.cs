@@ -36,6 +36,19 @@ namespace ShopManager
             return v.ToString(Format, CultureInfo.CurrentCulture);
         }
 
+        /// <summary>
+        /// أكبر مبلغ يُقبل في خانة يكتبها المستخدم (دفعة، مدفوع، مبلغ صنف مفتوح، خصم من الدين).
+        /// باركود من 13 رقماً دخل خانة مبلغ صار دفعة بـ 6,215,261,012,011 (2026-12-03). أكبر دفعة حقيقية حينها 4,340.
+        /// </summary>
+        public const double MaxEntry = 10000000;
+
+        public static bool TooBig(double v) { return Math.Abs(v) > MaxEntry; }
+
+        public static string TooBigText(double v)
+        {
+            return "المبلغ " + F(v) + " كبير بشكل غير منطقي (الحد " + F(MaxEntry) + ").\nغالباً دخل باركود في خانة المبلغ. اكتب المبلغ الصحيح.";
+        }
+
         /// <summary>تنسيق Excel للمبلغ: بلا فاصلة عشرية للعدد الصحيح، وبالكسر إن وُجد.</summary>
         public static string ExcelFormat(double v) { return Math.Abs(v - Math.Round(v)) < Eps ? "#,##0" : "#,##0.##"; }
     }

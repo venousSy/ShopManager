@@ -115,6 +115,7 @@ namespace ShopManager
                 tl.Controls.Add(c);
             };
             txtUnit.PlaceholderText = "اسم الصنف أو امسح باركود القطعة ثم Enter";
+            ScanField.Allow(txtUnit);
             row("الصنف المفرد داخل العلبة", txtUnit);
             tl.Controls.Add(new Label());
             lblUnit.Dock = DockStyle.Fill; lblUnit.ForeColor = Color.DimGray; lblUnit.Font = new Font("Segoe UI", 10);

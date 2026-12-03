@@ -103,6 +103,7 @@ namespace ShopManager
                 f.MaximizeBox = false; f.MinimizeBox = false;
                 var lbl = new Label { Text = label, Dock = DockStyle.Top, Height = lblH, Padding = new Padding(10) };
                 var txt = new TextBox { Text = def, Dock = DockStyle.Top, Font = new Font("Segoe UI", 14) };
+                ScanField.GuardTyping(txt);     // ماسح بوضع لوحة المفاتيح لا يملأ هذه الخانة (مبلغ، اسم...)
                 var ok = new Button { Text = "موافق", DialogResult = DialogResult.OK, Dock = DockStyle.Bottom, Height = 40 };
                 f.Controls.Add(ok);
                 f.Controls.Add(txt);
@@ -131,6 +132,7 @@ namespace ShopManager
             txt.Dock = DockStyle.Top;
             txt.Font = new Font("Segoe UI", 15);
             txt.Text = initial ?? "";
+            ScanField.Allow(txt);      // البحث بالباركود: الماسح يكتب هنا
             UI.SetupGrid(grid, true);
             grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
             grid.MultiSelect = false;
@@ -561,7 +563,18 @@ namespace ShopManager
                     txt.SelectAll();
                 };
                 cmb.SelectedIndexChanged += (a, b2) => fill();
-                var ok = new Button { Text = "موافق", DialogResult = DialogResult.OK, Dock = DockStyle.Bottom, Height = 42 };
+                ScanField.GuardTyping(txt);
+                var ok = new Button { Text = "موافق", Dock = DockStyle.Bottom, Height = 42 };
+                // الفحص قبل الإغلاق: رقم خاطئ يُبقي النافذة مفتوحة لتصحيحه
+                ok.Click += (a, b2) =>
+                {
+                    double v = Money.R(Db.Num(txt.Text));
+                    string cur = showCurrency ? cmb.Text : "SYP";
+                    string w = AmountProblem(v, cur == "USD" ? balUsd : balSyp, cur == "USD" ? " $" : " ل.س", f);
+                    if (w == "") { f.DialogResult = DialogResult.OK; return; }
+                    if (w != null) UI.Warn(f, w);
+                    txt.Focus(); txt.SelectAll();
+                };
                 f.Controls.Add(ok);
                 f.Controls.Add(cmb);
                 f.Controls.Add(txt);
@@ -574,6 +587,24 @@ namespace ShopManager
                 currency = showCurrency ? cmb.Text : "SYP";
                 return true;
             }
+        }
+
+        /// <summary>
+        /// "" = المبلغ مقبول. نص = سبب الرفض. null = سأل المستخدم فاختار "لا" (لا رسالة أخرى).
+        /// أكبر من الرصيد مسموح (دفع زائد يبقى له) لكن بعد تأكيد، لأن الرقم الكبير غالباً غلط كتابة.
+        /// </summary>
+        internal static string AmountProblem(double v, double bal, string unit, IWin32Window owner)
+        {
+            if (!Money.Pos(v)) return "اكتب مبلغ الدفعة (رقماً أكبر من صفر).";
+            if (Money.TooBig(v)) return Money.TooBigText(v);
+            if (Money.Pos(v - bal))
+            {
+                double owed = Math.Max(bal, 0);
+                string msg = "الدفعة " + Money.F(v) + unit + " أكبر من المطلوب في الحساب (" + Money.F(owed) + unit + ").\n" +
+                             "الزائد " + Money.F(v - owed) + unit + " يبقى رصيداً في حسابه.\n\nهل المبلغ صحيح؟";
+                if (!UI.Confirm(owner, msg)) return null;
+            }
+            return "";
         }
     }
 

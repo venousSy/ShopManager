@@ -118,6 +118,8 @@ namespace ShopManager
             txtSearch.Width = 240;
             txtSearch.Margin = new Padding(4, 10, 4, 0);
             txtSearch.PlaceholderText = "بحث بالاسم أو الباركود";
+            ScanField.Allow(txtSearch);
+            ScanField.AllowColumn(grid, "Barcode");   // الماسح يكتب في عمود الباركود فقط، لا في السعر أو المخزون
             txtSearch.TextChanged += (a, b) => ApplyFilter();
             bar.Controls.Add(UI.Lbl("بحث:"));
             bar.Controls.Add(txtSearch);

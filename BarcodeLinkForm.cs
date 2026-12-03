@@ -37,6 +37,7 @@ namespace ShopManager
             lblPrompt.Dock = DockStyle.Top; lblPrompt.Height = 44;
             lblPrompt.Font = new Font("Segoe UI", 16, FontStyle.Bold);
             txt.Dock = DockStyle.Top;
+            ScanField.Allow(txt);
             txt.Font = new Font("Segoe UI", 22);
             var resultRow = new Panel { Dock = DockStyle.Bottom, Height = 50, Padding = new Padding(0, 6, 0, 0) };
             lblResult.Dock = DockStyle.Fill;

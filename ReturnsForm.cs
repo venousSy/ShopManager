@@ -78,6 +78,7 @@ namespace ShopManager
             lblTotal.Margin = new Padding(4, 4, 12, 0);
             txtDebt.Width = 150; txtDebt.Font = new Font("Segoe UI", 14); txtDebt.Margin = new Padding(4, 4, 12, 0);
             txtDebt.TextChanged += (a, b) => { if (!busy) { debtTouched = true; Recalc(); } };
+            ScanField.GuardTyping(txtDebt);
             lblCash.AutoSize = false; lblCash.Width = 200; lblCash.Height = 38; lblCash.Font = new Font("Segoe UI", 14, FontStyle.Bold);
             lblCash.TextAlign = ContentAlignment.MiddleCenter; lblCash.BorderStyle = BorderStyle.FixedSingle; lblCash.BackColor = Color.White; lblCash.Text = "0";
             lblCash.Margin = new Padding(4, 4, 12, 0);
