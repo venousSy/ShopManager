@@ -253,9 +253,9 @@ namespace ShopManager
                     {
                         g.DrawString(r.Date, ft, Brushes.Black, pad(col(0)), ltrRight);
                         g.DrawString(r.Text, ft, Brushes.Black, pad(col(1)), rtl);
-                        g.DrawString(r.Debit == 0 && r.Fold && r.Text.StartsWith("رصيد منقول") ? "" : r.Debit.ToString("N0"), ft, Brushes.Black, col(2), ctr);
-                        g.DrawString(r.Credit == 0 && r.Fold && r.Text.StartsWith("رصيد منقول") ? "" : r.Credit.ToString("N0"), ft, Brushes.Black, col(3), ctr);
-                        g.DrawString(r.Balance.ToString("N0"), fCellB, Brushes.Black, col(4), ctr);
+                        g.DrawString(r.Debit == 0 && r.Fold && r.Text.StartsWith("رصيد منقول") ? "" : r.Debit.ToString(Money.Format), ft, Brushes.Black, col(2), ctr);
+                        g.DrawString(r.Credit == 0 && r.Fold && r.Text.StartsWith("رصيد منقول") ? "" : r.Credit.ToString(Money.Format), ft, Brushes.Black, col(3), ctr);
+                        g.DrawString(r.Balance.ToString(Money.Format), fCellB, Brushes.Black, col(4), ctr);
                     }
                     cellsBorder();
                     y += rowH;
@@ -292,7 +292,7 @@ namespace ShopManager
                 // الرصيد في مربع بارز
                 y += 14;
                 string label = balance > 0.005 ? "المطلوب" : balance < -0.005 ? "له عندنا" : "الحساب مُصفّى";
-                string value = Math.Abs(balance) > 0.005 ? Math.Abs(balance).ToString("N0") + " ل.س" : "0";
+                string value = Math.Abs(balance) > 0.005 ? Math.Abs(balance).ToString(Money.Format) + " ل.س" : "0";
                 float hBig = g.MeasureString(value, fBig).Height + 14;
                 if (draw)
                 {

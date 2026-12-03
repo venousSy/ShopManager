@@ -662,7 +662,7 @@ namespace ShopManager
             cs.ReadOnly = true;
             cs.DisplayIndex = grid.Columns["CostCurrency"].DisplayIndex + 1;
             cs.FillWeight = 75;
-            cs.DefaultCellStyle.Format = "N0";
+            cs.DefaultCellStyle.Format = Money.Format;
             cs.DefaultCellStyle.ForeColor = Color.FromArgb(0, 90, 60);
             cs.ToolTipText = "سعر الشراء بالليرة السورية: للأصناف المسعّرة بالدولار = سعر الشراء × سعر الصرف (" + Db.Rate.ToString("0.##", Inv) + ")";
             grid.Columns["Id"].ReadOnly = true;
@@ -1074,14 +1074,14 @@ namespace ShopManager
             double value = Db.D(Db.Scalar("SELECT IFNULL(SUM(Stock*CostPrice*CASE WHEN CostCurrency='USD' THEN @p0 ELSE 1 END),0) FROM Products WHERE Stock>0", rate));
             long items = Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM Products WHERE Stock>0"));
             if (items == 0) { UI.Warn(this, "لا يوجد مخزون مسجّل. اكتب كميات الجرد في عمود (المخزون) أولاً."); return; }
-            if (!UI.Confirm(this, "اعتماد المخزون الحالي كمخزون افتتاحي؟\n\nعدد الأصناف: " + items + "\nالقيمة بسعر الشراء: " + value.ToString("N0") +
+            if (!UI.Confirm(this, "اعتماد المخزون الحالي كمخزون افتتاحي؟\n\nعدد الأصناف: " + items + "\nالقيمة بسعر الشراء: " + value.ToString(Money.Format) +
                                   " ل.س (الدولار بسعر الصرف " + rate.ToString("0.##", Inv) + ")\n\nتظهر هذه القيمة في التقارير ضمن رأس المال المبدئي.")) return;
             var ch = Db.TableChange.Begin("Settings");
             Db.Set("opening_stock_value", value.ToString(Inv));
             Db.Set("opening_stock_items", items.ToString(Inv));
             Db.Set("opening_stock_date", Clock.Today.ToString("yyyy-MM-dd", Inv));
             undo.Push("اعتماد المخزون الافتتاحي", ch.End());
-            UI.Info(this, "تم اعتماد المخزون الافتتاحي: " + value.ToString("N0") + " ل.س. يمكنك رؤيته في صفحة التقارير.");
+            UI.Info(this, "تم اعتماد المخزون الافتتاحي: " + value.ToString(Money.Format) + " ل.س. يمكنك رؤيته في صفحة التقارير.");
         }
 
         void ImportCsv()

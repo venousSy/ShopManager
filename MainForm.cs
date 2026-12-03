@@ -199,7 +199,7 @@ namespace ShopManager
                     foreach (DataRow r in t.Rows)
                     {
                         if (n++ >= 15) { sb.AppendLine("... وغيرها"); break; }
-                        sb.AppendLine("• " + r["Name"] + " : " + Db.D(r["Bal"]).ToString("N0") + " ل.س (آخر حركة " + r["LastDate"] + ")");
+                        sb.AppendLine("• " + r["Name"] + " : " + Db.D(r["Bal"]).ToString(Money.Format) + " ل.س (آخر حركة " + r["LastDate"] + ")");
                     }
                     sb.AppendLine();
                     sb.AppendLine("تجدها في: الديون والمدفوعات ← ديون مجمّدة. وتعود جارية تلقائياً عند أي بيع أو دفعة.");
@@ -284,8 +284,8 @@ namespace ShopManager
             lblToday.Text = (Session.User != null ? "المستخدم: " + Session.User.Name + "   |   " : "") +
                             (overLimit > 0 ? "⚠ ديون فوق الحد: " + overLimit + "   |   " : "") +
                             (expiring > 0 ? "⚠ صلاحية: " + expiring + " صنف   |   " : "") +
-                            (pending > 0 ? "⚠ تنتظر الإدخال: " + pending + " صنف   |   " : "") +"اليوم:  مبيعات " + sales.ToString("N0") + " ل.س   |   فواتير " + count +
-                            (Session.Can(Perm.Profits) ? "   |   ربح تقريبي " + (sales - cogs).ToString("N0") + " ل.س" : "") +
+                            (pending > 0 ? "⚠ تنتظر الإدخال: " + pending + " صنف   |   " : "") +"اليوم:  مبيعات " + sales.ToString(Money.Format) + " ل.س   |   فواتير " + count +
+                            (Session.Can(Perm.Profits) ? "   |   ربح تقريبي " + (sales - cogs).ToString(Money.Format) + " ل.س" : "") +
                             "   |   سعر الصرف " + Db.Rate.ToString("0.##", CultureInfo.InvariantCulture);
         }
     }

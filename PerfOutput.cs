@@ -71,7 +71,7 @@ namespace ShopManager
         static readonly Color Up = Color.FromArgb(0, 128, 60), Down = Color.FromArgb(200, 40, 40);
         static readonly Color TotalBack = Color.FromArgb(221, 235, 247), BestBack = Color.FromArgb(220, 245, 225), WorstBack = Color.FromArgb(252, 225, 225);
 
-        static string N(double v) { return v.ToString("N0"); }
+        static string N(double v) { return v.ToString(Money.Format); }
 
         public static string KindName(PerfKind k)
         {

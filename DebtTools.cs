@@ -31,7 +31,7 @@ namespace ShopManager
 
             DataTable inv = Db.Query(
                 "SELECT Id, substr(Date,1,16) AS d, substr(Date,1,10) AS day, Net, Paid, Remaining FROM Sales " +
-                "WHERE CustomerId=@p0 AND Remaining>0 ORDER BY Date, Id", customerId);
+                "WHERE CustomerId=@p0 AND Remaining>" + Money.SqlEps + " ORDER BY Date, Id", customerId);
             double pool = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE PartyType='C' AND PartyId=@p0", customerId))
                         + Db.D(Db.Scalar("SELECT IFNULL(SUM(DebtReduction),0) FROM SaleReturns WHERE CustomerId=@p0", customerId))
                         + Db.D(Db.Scalar("SELECT IFNULL(SUM(Credit),0) FROM CustomerLedger WHERE CustomerId=@p0", customerId));
@@ -71,12 +71,12 @@ namespace ShopManager
                 take(Convert.ToInt64(r["Id"]), Convert.ToString(r["d"]), Convert.ToString(r["day"]), "فاتورة بيع", Db.D(r["Net"]), Db.D(r["Paid"]), Db.D(r["Remaining"]));
             grid.DataSource = t;
             foreach (DataGridViewColumn c in grid.Columns)
-                if (c.ValueType == typeof(double)) { c.DefaultCellStyle.Format = "N0"; c.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter; }
+                if (c.ValueType == typeof(double)) { c.DefaultCellStyle.Format = Money.Format; c.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter; }
 
             var head = new Label
             {
                 Dock = DockStyle.Top, Height = 54, Font = new Font("Segoe UI", 13, FontStyle.Bold), Padding = new Padding(10, 12, 0, 0),
-                Text = name + "   |   إجمالي المتبقي: " + total.ToString("N0") + " ل.س   |   نقرتان على الفاتورة لفتح تفاصيلها"
+                Text = name + "   |   إجمالي المتبقي: " + total.ToString(Money.Format) + " ل.س   |   نقرتان على الفاتورة لفتح تفاصيلها"
             };
             var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 60, Padding = new Padding(8), BackColor = Color.FromArgb(235, 242, 250) };
             var b1 = new Button { Text = "فتح تفاصيل الفاتورة", AutoSize = true, Margin = new Padding(6, 8, 4, 0) };
@@ -113,7 +113,7 @@ namespace ShopManager
             int id;
             if (!CurrentId(out id)) return;
             if (id == 0) { UI.Info(this, "هذا دين من دفترك القديم (قبل البدء بالبرنامج) ولا توجد له فاتورة."); return; }
-            string head = "فاتورة بيع رقم " + id + "   |   المتبقي الآن: " + Db.D(grid.CurrentRow.Cells["المتبقي الآن"].Value).ToString("N0") + " ل.س";
+            string head = "فاتورة بيع رقم " + id + "   |   المتبقي الآن: " + Db.D(grid.CurrentRow.Cells["المتبقي الآن"].Value).ToString(Money.Format) + " ل.س";
             new InvoiceDetailsForm(true, id, head).Show();
         }
     }

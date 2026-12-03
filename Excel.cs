@@ -111,7 +111,7 @@ namespace ShopManager
             for (int i = 0; i < cols.Count; i++)
             {
                 string n = cols[i].ColumnName;
-                string fmt = n.Contains("$") ? "#,##0.00" : (n.Contains("ل.س") ? "#,##0" : null);
+                string fmt = n.Contains("$") ? "#,##0.00" : (n.Contains("ل.س") ? SypFormat(cols[i]) : null);
                 if (fmt != null && lastData > headerRow) ws.Range(headerRow + 1, i + 1, lastData + 1, i + 1).Style.NumberFormat.Format = fmt;
             }
 
@@ -141,6 +141,21 @@ namespace ShopManager
             if (lastData > headerRow) ws.Range(headerRow, 1, lastData, cols.Count).SetAutoFilter();
             ws.Columns(1, cols.Count).AdjustToContents();
             foreach (var c in ws.Columns(1, cols.Count)) if (c.Width < 10) c.Width = 10; else if (c.Width > 60) c.Width = 60;
+        }
+
+        /// <summary>عمود بالليرة: بلا فاصلة عشرية، إلا إن كان فيه كسر حقيقي (أنصاص الليرة مثل 747.5) فيظهر حتى قرشين.</summary>
+        static string SypFormat(DataColumn col)
+        {
+            foreach (DataRow r in col.Table.Rows)
+            {
+                if (r.RowState == DataRowState.Deleted) continue;
+                object v = r[col];
+                if (v == null || v is DBNull || v is string) continue;
+                double d;
+                try { d = Convert.ToDouble(v); } catch { continue; }
+                if (Money.ExcelFormat(d) != "#,##0") return "#,##0.##";
+            }
+            return "#,##0";
         }
 
         static void SetValue(IXLCell cell, object v)

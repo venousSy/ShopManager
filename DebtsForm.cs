@@ -95,7 +95,7 @@ namespace ShopManager
             foreach (var g in new[] { gridC, gridF, gridS })
             {
                 if (g.Columns["Id"] != null) g.Columns["Id"].Visible = false;
-                if (g.Columns[ColSyp] != null) g.Columns[ColSyp].DefaultCellStyle.Format = "N0";
+                if (g.Columns[ColSyp] != null) g.Columns[ColSyp].DefaultCellStyle.Format = Money.Format;
                 if (g.Columns[ColUsd] != null) g.Columns[ColUsd].DefaultCellStyle.Format = "N2";
                 foreach (DataGridViewRow r in g.Rows)
                 {
@@ -104,9 +104,9 @@ namespace ShopManager
                 }
             }
             int days = Db.FreezeDays;
-            lblC.Text = "إجمالي الديون الجارية: " + SumPositive(gridC, ColSyp).ToString("N0") + " ل.س   |   تُجمَّد تلقائياً بعد " + days + " يوماً بلا حركة   |   ⚠ = فوق " + Db.DebtLimit.ToString("N0");
-            lblF.Text = "إجمالي الديون المجمّدة: " + SumPositive(gridF, ColSyp).ToString("N0") + " ل.س   |   تعود جارية عند أي بيع أو دفعة";
-            lblS.Text = "إجمالي ما علينا للموردين: " + SumPositive(gridS, ColUsd).ToString("N2") + " $   و   " + SumPositive(gridS, ColSyp).ToString("N0") + " ل.س";
+            lblC.Text = "إجمالي الديون الجارية: " + SumPositive(gridC, ColSyp).ToString(Money.Format) + " ل.س   |   تُجمَّد تلقائياً بعد " + days + " يوماً بلا حركة   |   ⚠ = فوق " + Db.DebtLimit.ToString(Money.Format);
+            lblF.Text = "إجمالي الديون المجمّدة: " + SumPositive(gridF, ColSyp).ToString(Money.Format) + " ل.س   |   تعود جارية عند أي بيع أو دفعة";
+            lblS.Text = "إجمالي ما علينا للموردين: " + SumPositive(gridS, ColUsd).ToString("N2") + " $   و   " + SumPositive(gridS, ColSyp).ToString(Money.Format) + " ل.س";
         }
 
         static double SumPositive(DataGridView g, string col)

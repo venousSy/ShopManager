@@ -207,7 +207,7 @@ namespace ShopManager
             lblUnit.ForeColor = Color.DarkGreen;
             lblUnit.Text = "✓ " + UnitName + "   (المخزون: " + Db.D(p["Stock"]).ToString("0.##", Inv) + " قطعة)\n" +
                            "شراء القطعة الآن: " + (unitCost > 0 ? Packs.Money(unitCost, unitCur) : "—") +
-                           "   ·   المبيع: " + (unitSell > 0 ? unitSell.ToString("N0") + " ل.س" : "—") + (unitMargin < 0 && unitSell > 0 ? " (ثابت)" : "");
+                           "   ·   المبيع: " + (unitSell > 0 ? unitSell.ToString(Money.Format) + " ل.س" : "—") + (unitMargin < 0 && unitSell > 0 ? " (ثابت)" : "");
             Calc();
         }
 
@@ -252,13 +252,13 @@ namespace ShopManager
             if (pieces <= 0 || price <= 0) { lblCalc.ForeColor = Color.DimGray; lblCalc.Text = "اكتب عدد القطع وسعر العلبة: يُقسم السعر على القطع تلقائياً."; return; }
             double unit = price / pieces;
             double unitSyp = Packs.Convert(unit, Currency, "SYP", Db.Rate);
-            string s = "سعر شراء القطعة: " + Packs.Money(unit, Currency) + (Currency == "USD" ? "  (≈ " + unitSyp.ToString("N0") + " ل.س)" : "");
+            string s = "سعر شراء القطعة: " + Packs.Money(unit, Currency) + (Currency == "USD" ? "  (≈ " + unitSyp.ToString(Money.Format) + " ل.س)" : "");
             lblCalc.ForeColor = Color.Navy;
             if (ProductId > 0 && unitSell > 0)
             {
                 double sell = unitMargin >= 0 ? Packs.Round5(unitSyp * (1 + unitMargin)) : unitSell;
                 double m = sell / unitSyp - 1;
-                s += "\nسعر المبيع " + (unitMargin >= 0 ? "بعد الشراء" : "الثابت") + ": " + sell.ToString("N0") + " ل.س  —  الربح " + (m * 100).ToString("0.#") + "% من سعر الشراء";
+                s += "\nسعر المبيع " + (unitMargin >= 0 ? "بعد الشراء" : "الثابت") + ": " + sell.ToString(Money.Format) + " ل.س  —  الربح " + (m * 100).ToString("0.#") + "% من سعر الشراء";
                 if (m < Db.MinMargin) { s += "  ⚠ أقل من " + (Db.MinMargin * 100).ToString("0.#") + "%"; lblCalc.ForeColor = Color.Firebrick; }
             }
             if (askBoxes && Boxes > 0) s += "\nسيُضاف إلى المخزون: " + (Boxes * pieces).ToString("0.##", Inv) + " قطعة";
@@ -307,7 +307,7 @@ namespace ShopManager
                 sb.AppendLine("سعر شراء القطعة تغيّر: " + oldCostSyp.ToString("#,0.##") + " ← " + newCostSyp.ToString("#,0.##") + " ل.س" +
                               (newCostSyp > oldCostSyp ? "  (ارتفع)" : "  (انخفض)"));
             else sb.AppendLine("سعر شراء القطعة: " + newCostSyp.ToString("#,0.##") + " ل.س");
-            sb.AppendLine(fixedPrice ? "سعر المبيع ثابت: " + sellNow.ToString("N0") + " ل.س (لا يتغيّر تلقائياً)"
+            sb.AppendLine(fixedPrice ? "سعر المبيع ثابت: " + sellNow.ToString(Money.Format) + " ل.س (لا يتغيّر تلقائياً)"
                                      : "سعر المبيع يُحسب بنسبة ربح " + (marginNow * 100).ToString("0.#") + "%");
             sb.Append("الربح بعد هذا الشراء: " + (marginAfter * 100).ToString("0.#") + "% من سعر الشراء");
             if (marginAfter < min) sb.Append("  — أقل من " + (min * 100).ToString("0.#") + "%");
@@ -345,7 +345,7 @@ namespace ShopManager
         void ShowNew()
         {
             double m = Db.Num(txtMargin.Text) / 100.0;
-            lblNew.Text = m > 0 ? "سعر المبيع الجديد: " + Packs.Round5(newCostSyp * (1 + m)).ToString("N0") + " ل.س" : "";
+            lblNew.Text = m > 0 ? "سعر المبيع الجديد: " + Packs.Round5(newCostSyp * (1 + m)).ToString(Money.Format) + " ل.س" : "";
         }
     }
 

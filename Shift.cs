@@ -104,7 +104,7 @@ namespace ShopManager
             if (!string.IsNullOrEmpty(r.Start))
                 Db.Exec("DELETE FROM Shifts WHERE Machine=@p0 AND StartAt=@p1", cfg.Machine, r.Start);
             Db.Exec("INSERT INTO Shifts(Machine,StartAt,EndAt,Invoices,NetSales,CashExpected,CashCounted,Marks) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7)",
-                cfg.Machine, r.Start, now, r.Invoices, r.NetSales, r.ExpectedCash, counted.HasValue ? (object)counted.Value : null, string.Join(";", parts));
+                cfg.Machine, r.Start, now, r.Invoices, Money.R(r.NetSales), Money.R(r.ExpectedCash), counted.HasValue ? (object)Money.R(counted.Value) : null, string.Join(";", parts));
         }
 
         // ---------------- الواجهة ----------------
@@ -267,7 +267,7 @@ namespace ShopManager
                 f.FormBorderStyle = FormBorderStyle.FixedDialog;
                 f.StartPosition = FormStartPosition.CenterParent;
                 f.MinimizeBox = false; f.MaximizeBox = false;
-                Func<double, string> n = v => v.ToString("N0");
+                Func<double, string> n = Money.F;
                 var lbl = new Label
                 {
                     Dock = DockStyle.Top, Height = 330, Padding = new Padding(16),

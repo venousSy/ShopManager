@@ -85,21 +85,21 @@ namespace ShopManager
                     m.Rows.Add(new[] { name, q.ToString("0.##"), "هدية", "هدية" });
                     continue;
                 }
-                m.Rows.Add(new[] { name, q.ToString("0.##"), p.ToString("N0"), (q * p).ToString("N0") });
+                m.Rows.Add(new[] { name, q.ToString("0.##"), p.ToString(Money.Format), (q * p).ToString(Money.Format) });
             }
-            m.Totals.Add(new Total { Label = "المجموع", Value = Db.D(head["Total"]).ToString("N0") });
-            if (Db.D(head["Discount"]) > 0) m.Totals.Add(new Total { Label = "الخصم", Value = Db.D(head["Discount"]).ToString("N0") });
-            m.Totals.Add(new Total { Label = "الصافي", Value = Db.D(head["Net"]).ToString("N0") + " ل.س", Bold = true, Big = true });
-            m.Totals.Add(new Total { Label = "المدفوع", Value = Db.D(head["Paid"]).ToString("N0") });
-            if (Db.D(head["Remaining"]) > 0) m.Totals.Add(new Total { Label = "المتبقي (دين)", Value = Db.D(head["Remaining"]).ToString("N0"), Bold = true });
+            m.Totals.Add(new Total { Label = "المجموع", Value = Db.D(head["Total"]).ToString(Money.Format) });
+            if (Db.D(head["Discount"]) > 0) m.Totals.Add(new Total { Label = "الخصم", Value = Db.D(head["Discount"]).ToString(Money.Format) });
+            m.Totals.Add(new Total { Label = "الصافي", Value = Db.D(head["Net"]).ToString(Money.Format) + " ل.س", Bold = true, Big = true });
+            m.Totals.Add(new Total { Label = "المدفوع", Value = Db.D(head["Paid"]).ToString(Money.Format) });
+            if (Db.D(head["Remaining"]) > 0) m.Totals.Add(new Total { Label = "المتبقي (دين)", Value = Db.D(head["Remaining"]).ToString(Money.Format), Bold = true });
             if (Convert.ToInt32(head["CId"]) > 0 && Math.Abs(Db.D(head["PrevBal"])) > 0.0001)
             {
                 // الدفعة الزائدة المسجّلة مع هذه الفاتورة (تسديد من الدين السابق) تُخصم من المستحق
                 double extra = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE PartyType='C' AND PartyId=@p0 AND Note=@p1",
                                               Convert.ToInt32(head["CId"]), "مع فاتورة البيع رقم " + head["Id"]));
-                m.Totals.Add(new Total { Label = "الرصيد السابق", Value = Db.D(head["PrevBal"]).ToString("N0") });
-                if (extra > 0) m.Totals.Add(new Total { Label = "دفعة من الدين السابق", Value = extra.ToString("N0") });
-                m.Totals.Add(new Total { Label = "إجمالي المستحق", Value = (Db.D(head["PrevBal"]) + Db.D(head["Remaining"]) - extra).ToString("N0") + " ل.س", Bold = true });
+                m.Totals.Add(new Total { Label = "الرصيد السابق", Value = Db.D(head["PrevBal"]).ToString(Money.Format) });
+                if (extra > 0) m.Totals.Add(new Total { Label = "دفعة من الدين السابق", Value = extra.ToString(Money.Format) });
+                m.Totals.Add(new Total { Label = "إجمالي المستحق", Value = (Db.D(head["PrevBal"]) + Db.D(head["Remaining"]) - extra).ToString(Money.Format) + " ل.س", Bold = true });
             }
             output(m);
         }

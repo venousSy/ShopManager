@@ -77,7 +77,7 @@ namespace ShopManager
             return (i >= 0 && i < g.Columns.Count) ? g.Columns[i] : new DataGridViewTextBoxColumn();
         }
 
-        public static string FormatSyp(double v) { return v.ToString("N0"); }
+        public static string FormatSyp(double v) { return Money.F(v); }
 
         /// <summary>يفتح صفحة غير حاصرة: يمكن تصغيرها والتنقل بينها وفتح صفحات أخرى.</summary>
         public static void ShowPage(Form f, Action onClosed = null)
@@ -264,11 +264,12 @@ namespace ShopManager
         /// <summary>رصيد الزبون = الرصيد الافتتاحي + صافي الدفتر القديم + المتبقي من فواتيره − دفعاته − ما خُصم من دينه بالمرتجعات.</summary>
         public static string CustBal(string idExpr)
         {
-            return "(IFNULL((SELECT OpeningBalance FROM Customers WHERE Id=" + idExpr + "),0)" +
+            // مقرّب لقرشين: كل الشاشات والطباعة ترى نفس الرقم بلا بقايا حساب (Money)
+            return "ROUND(IFNULL((SELECT OpeningBalance FROM Customers WHERE Id=" + idExpr + "),0)" +
                    " + IFNULL((SELECT SUM(IFNULL(Debit,0) - IFNULL(Credit,0)) FROM CustomerLedger WHERE CustomerId=" + idExpr + "),0)" +
                    " + IFNULL((SELECT SUM(Remaining) FROM Sales WHERE CustomerId=" + idExpr + "),0)" +
                    " - IFNULL((SELECT SUM(Amount) FROM Payments WHERE PartyType='C' AND PartyId=" + idExpr + "),0)" +
-                   " - IFNULL((SELECT SUM(DebtReduction) FROM SaleReturns WHERE CustomerId=" + idExpr + "),0))";
+                   " - IFNULL((SELECT SUM(DebtReduction) FROM SaleReturns WHERE CustomerId=" + idExpr + "),0), 2)";
         }
 
         /// <summary>تاريخ آخر حركة للزبون (فاتورة أو دفعة أو مرتجع أو سطر من الدفتر القديم).</summary>
@@ -305,7 +306,7 @@ namespace ShopManager
         public static string StaleDebts()
         {
             return "SELECT Id, Name, Bal, LastDate FROM (" + CustomerBaseSql() + ") " +
-                   "WHERE Frozen=0 AND Bal>0 AND LastDate<>'' AND LastDate<=date('now','+3 hours',@p0)";
+                   "WHERE Frozen=0 AND Bal>" + Money.SqlEps + " AND LastDate<>'' AND LastDate<=date('now','+3 hours',@p0)";
         }
 
         /// <summary>رصيد مورد بعملة محددة (مرتجعات المشتريات محسوبة).</summary>
@@ -583,10 +584,11 @@ namespace ShopManager
         {
             string defCur = (!customer && balUsd > 0) ? "USD" : "SYP";
             string info = "الدفعة " + (customer ? "من " : "إلى ") + name + "\nالرصيد الحالي: " +
-                          (customer ? balSyp.ToString("N0") + " ل.س" : balUsd.ToString("N2") + " $   |   " + balSyp.ToString("N0") + " ل.س");
+                          (customer ? Money.F(balSyp) + " ل.س" : balUsd.ToString("N2") + " $   |   " + Money.F(balSyp) + " ل.س");
             double amount; string cur;
             if (!PayDialog.Ask(customer ? "دفعة من زبون" : "دفعة لمورد", info, !customer, defCur, balUsd, balSyp, out amount, out cur)) return 0;
-            if (amount <= 0) { UI.Warn(owner, "المبلغ غير صحيح."); return 0; }
+            amount = Money.R(amount);
+            if (!Money.Pos(amount)) { UI.Warn(owner, "المبلغ غير صحيح."); return 0; }
             double rate = cur == "USD" ? Db.Rate : 1;
             long pid;
             using (var c = Db.Open())

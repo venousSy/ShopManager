@@ -107,7 +107,7 @@ namespace ShopManager
                 Func<string, float, float, float> number = (s, x, w) =>
                     text(s, g.MeasureString(s, fNum).Width <= w ? fNum : fNumSmall, num, x, w);
                 Action<Pen, float> rule = (p, gap) => { y += gap; if (draw) g.DrawLine(p, L, y, L + W, y); y += gap; };
-                Func<double, string> amt = v => Math.Abs(v) < 0.005 ? "" : v.ToString("N0");
+                Func<double, string> amt = v => Math.Abs(v) < 0.005 ? "" : v.ToString(Money.Format);
 
                 // ---- الرأس ----
                 if (!string.IsNullOrWhiteSpace(shop)) y += text(shop, fShop, ctr, L, W);
@@ -136,7 +136,7 @@ namespace ShopManager
                     var r = rows[i];
                     float top = y;
                     float hn = Math.Max(number(amt(r.Debit), xDebit, cNum),
-                               Math.Max(number(amt(r.Credit), xCredit, cNum), number(r.Balance.ToString("N0"), xBal, cNum)));
+                               Math.Max(number(amt(r.Credit), xCredit, cNum), number(r.Balance.ToString(Money.Format), xBal, cNum)));
                     // البيان ثم التاريخ تحته في سطر مستقل (التاريخ بعد حروف عربية ينقلب)
                     y += text((r.Fold ? "▪ " : "") + r.Text, fItem, right, xText, cText - 2);
                     string day = r.Date.Length >= 10 ? r.Date.Substring(0, 10) : r.Date;
@@ -157,7 +157,7 @@ namespace ShopManager
                 // ---- الرصيد ----
                 string lbl = balance > 0.005 ? "المطلوب منه (ل.س)" : balance < -0.005 ? "رصيد له (ل.س)" : "الحساب مُصفّى";
                 y += text(lbl, fTotal, ctrRtl, L, W);   // RTL وإلا انعكست الأقواس
-                if (Math.Abs(balance) >= 0.005) y += text(Math.Abs(balance).ToString("N0"), fBig, num, L, W);
+                if (Math.Abs(balance) >= 0.005) y += text(Math.Abs(balance).ToString(Money.Format), fBig, num, L, W);
                 return y + 30;   // فراغ قبل القصّ
             }
         }

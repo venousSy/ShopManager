@@ -187,7 +187,7 @@ namespace ShopManager
             var heads = new Dictionary<string, string> { { "Name", "الصنف" }, { "Category", "القسم" }, { "Barcode", "الباركود الحالي" }, { "SellPrice", "سعر البيع" } };
             foreach (var kv in heads) if (grid.Columns[kv.Key] != null) grid.Columns[kv.Key].HeaderText = kv.Value;
             if (grid.Columns["Name"] != null) grid.Columns["Name"].FillWeight = 260;
-            if (grid.Columns["SellPrice"] != null) grid.Columns["SellPrice"].DefaultCellStyle.Format = "N0";
+            if (grid.Columns["SellPrice"] != null) grid.Columns["SellPrice"].DefaultCellStyle.Format = Money.Format;
         }
 
         /// <summary>الماسح يكتب أرقاماً فقط بسرعة؛ 6 أرقام فأكثر بلا حروف = باركود.</summary>

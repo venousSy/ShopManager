@@ -219,7 +219,7 @@ namespace ShopManager
             {
                 bool same = Math.Abs(sell - gSell) < 1e-9 && Math.Abs(cost - gCost) < 1e-9 && cur == gCur && Math.Abs(margin - gMargin) < 1e-9;
                 if (same) { Mark(lblSell, how + "\n✓ سعر الصنف الرئيسي.", false, true); return; }
-                Mark(lblSell, how + "\n⚠ سيتغيّر سعر كل تفريعات \"" + GroupName + "\" (" + gCount + ") إلى " + sell.ToString("N0") + ".", false);
+                Mark(lblSell, how + "\n⚠ سيتغيّر سعر كل تفريعات \"" + GroupName + "\" (" + gCount + ") إلى " + sell.ToString(Money.Format) + ".", false);
                 return;
             }
             Mark(lblSell, how, false, margin >= 0 && cost > 0);

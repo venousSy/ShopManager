@@ -126,8 +126,8 @@ namespace ShopManager
             {
                 double net = 0, paid = 0, rem = 0;
                 foreach (DataRow r in tbl.Rows) { net += Db.D(r["الصافي"]); paid += Db.D(r["المدفوع"]); rem += Db.D(r["المتبقي"]); }
-                lblTotal.Text = "عدد الفواتير: " + tbl.Rows.Count + "   |   الصافي: " + net.ToString("N0") +
-                                "   |   المدفوع: " + paid.ToString("N0") + "   |   المتبقي (ديون): " + rem.ToString("N0") + " ل.س";
+                lblTotal.Text = "عدد الفواتير: " + tbl.Rows.Count + "   |   الصافي: " + net.ToString(Money.Format) +
+                                "   |   المدفوع: " + paid.ToString(Money.Format) + "   |   المتبقي (ديون): " + rem.ToString(Money.Format) + " ل.س";
             }
             else
             {
@@ -164,7 +164,7 @@ namespace ShopManager
             var c = grid.CurrentRow.Cells;
             string head = sales
                 ? "فاتورة بيع رقم " + id + "   |   " + c[1].Value + "   |   الزبون: " + c[2].Value +
-                  "   |   الصافي: " + Db.D(c["الصافي"].Value).ToString("N0") + "   المدفوع: " + Db.D(c["المدفوع"].Value).ToString("N0") + "   المتبقي: " + Db.D(c["المتبقي"].Value).ToString("N0")
+                  "   |   الصافي: " + Db.D(c["الصافي"].Value).ToString(Money.Format) + "   المدفوع: " + Db.D(c["المدفوع"].Value).ToString(Money.Format) + "   المتبقي: " + Db.D(c["المتبقي"].Value).ToString(Money.Format)
                 : "فاتورة مشتريات رقم " + id + "   |   " + c[1].Value + "   |   المورد: " + c[2].Value + "   |   فاتورته: " + c[3].Value +
                   "   |   العملة: " + c[4].Value + "   |   الصافي: " + Db.D(c["الصافي"].Value).ToString("N2") + "   المدفوع: " + Db.D(c["المدفوع"].Value).ToString("N2") + "   المتبقي: " + Db.D(c["المتبقي"].Value).ToString("N2");
             new InvoiceDetailsForm(sales, id, head).Show();

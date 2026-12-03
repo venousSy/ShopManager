@@ -61,9 +61,9 @@ namespace ShopManager
                         const string retOf = "ReturnId IN (SELECT Id FROM SaleReturns WHERE SaleId=@p0) AND IFNULL(ProductId,0)=0 AND Name=@p1";
                         returned += Db.D(Db.ScalarTx(c, tx, "SELECT IFNULL(SUM(Qty),0) FROM SaleReturnItems WHERE " + retOf, saleId, oldName));
                         Db.ExecTx(c, tx, "UPDATE SaleReturnItems SET ProductId=@p2, Name=@p3, UnitCost=CASE WHEN IFNULL(UnitCost,0)=0 THEN @p4 ELSE UnitCost END WHERE " + retOf,
-                                  saleId, oldName, productId, newName, cost);
+                                  saleId, oldName, productId, newName, Money.Cost(cost));
                         Db.ExecTx(c, tx, "UPDATE SaleItems SET ProductId=@p0, Name=@p1, UnitCost=CASE WHEN IFNULL(UnitCost,0)=0 THEN @p2 ELSE UnitCost END WHERE Id=@p3",
-                                  productId, newName, cost, id);
+                                  productId, newName, Money.Cost(cost), id);
                         sold += (double)r[3];
                         lines++;
                     }

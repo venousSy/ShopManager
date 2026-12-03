@@ -139,7 +139,7 @@ namespace ShopManager
             double total = 0;
             foreach (DataRow r in tbl.Rows)
                 if (r.RowState != DataRowState.Deleted) total += Db.D(r["Amount"]);
-            lblTotal.Text = "إجمالي المصاريف المعروضة: " + total.ToString("N0") + " ل.س";
+            lblTotal.Text = "إجمالي المصاريف المعروضة: " + Money.F(total) + " ل.س";
         }
 
         void SaveChanges()
@@ -156,6 +156,12 @@ namespace ShopManager
                     {
                         if (r.RowState == DataRowState.Deleted || r.RowState == DataRowState.Unchanged || r.RowState == DataRowState.Detached) continue;
                         if (r["Amount"] == DBNull.Value || string.IsNullOrWhiteSpace(Convert.ToString(r["Amount"]))) r["Amount"] = 0;
+                        else
+                        {
+                            // لقرشين (Money)؛ لا يُكتب إن لم يتغيّر كي لا يصير الصف "معدّلاً" بلا سبب
+                            double a = Db.D(r["Amount"]), ra = Money.R(a);
+                            if (ra != a) r["Amount"] = ra;
+                        }
                         if (r["Date"] == DBNull.Value || string.IsNullOrWhiteSpace(Convert.ToString(r["Date"])))
                             r["Date"] = Clock.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                     }

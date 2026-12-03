@@ -76,7 +76,7 @@ namespace ShopManager
         void ShowTotal()
         {
             double q = Db.Num(txtQty.Text), p = Db.Num(txtPrice.Text);
-            lblTotal.Text = "المجموع: " + (q * p).ToString("N0") + " ل.س";
+            lblTotal.Text = "المجموع: " + (q * p).ToString(Money.Format) + " ل.س";
         }
 
         void Accept()

@@ -66,7 +66,7 @@ namespace ShopManager
             grid.Columns["Id"].Visible = false;
             foreach (var cn in new[] { "صافي المبيعات", "المتوقع بالصندوق", "المعدود", "الفرق" })
             {
-                grid.Columns[cn].DefaultCellStyle.Format = "N0";
+                grid.Columns[cn].DefaultCellStyle.Format = Money.Format;
                 grid.Columns[cn].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             }
             grid.Columns["عدد الفواتير"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
@@ -84,8 +84,8 @@ namespace ShopManager
                 else if (d > 0.5) cell.Style.ForeColor = Color.DarkOrange;
                 else cell.Style.ForeColor = Color.DarkGreen;
             }
-            lblTotal.Text = "عدد الورديات: " + grid.Rows.Count + "   |   صافي المبيعات: " + net.ToString("N0") + " ل.س" +
-                            "   |   مجموع فروقات الصندوق: " + diff.ToString("N0") + " ل.س" +
+            lblTotal.Text = "عدد الورديات: " + grid.Rows.Count + "   |   صافي المبيعات: " + net.ToString(Money.Format) + " ل.س" +
+                            "   |   مجموع فروقات الصندوق: " + diff.ToString(Money.Format) + " ل.س" +
                             (shortCount > 0 ? "   |   ⚠ ورديات فيها نقص: " + shortCount : "");
         }
 
@@ -128,14 +128,14 @@ namespace ShopManager
             grid.DataSource = t;
             foreach (var cn in new[] { "المبلغ", "أثرها على الصندوق" })
             {
-                grid.Columns[cn].DefaultCellStyle.Format = "N0";
+                grid.Columns[cn].DefaultCellStyle.Format = Money.Format;
                 grid.Columns[cn].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             }
             grid.Columns["البيان"].FillWeight = 160;
 
-            Func<object, string> n = v => (v == null || v is DBNull) ? "—" : Db.D(v).ToString("N0");
+            Func<object, string> n = v => (v == null || v is DBNull) ? "—" : Db.D(v).ToString(Money.Format);
             string counted = n(sh["CashCounted"]);
-            string diff = (sh["CashCounted"] is DBNull) ? "—" : (Db.D(sh["CashCounted"]) - Db.D(sh["CashExpected"])).ToString("N0");
+            string diff = (sh["CashCounted"] is DBNull) ? "—" : (Db.D(sh["CashCounted"]) - Db.D(sh["CashExpected"])).ToString(Money.Format);
             var lbl = new Label
             {
                 Dock = DockStyle.Top, Height = 74, Padding = new Padding(10, 8, 10, 0), Font = new Font("Segoe UI", 11, FontStyle.Bold),

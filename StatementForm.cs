@@ -234,7 +234,7 @@ namespace ShopManager
             grid.Columns[CText].FillWeight = 160;
 
             string head = name + "   |   الرصيد الحالي: " +
-                (cust ? finalSyp.ToString("N0") + " ل.س" : finalUsd.ToString("N2") + " $   و   " + finalSyp.ToString("N0") + " ل.س");
+                (cust ? finalSyp.ToString(Money.Format) + " ل.س" : finalUsd.ToString("N2") + " $   و   " + finalSyp.ToString(Money.Format) + " ل.س");
             bool owed = finalSyp > 0 || (!cust && finalUsd > 0);
             lbl.Text = head + (owed ? (cust ? "   (مطلوب منه)" : "   (مطلوب منا)") : "");
             StyleRows();
@@ -553,13 +553,13 @@ namespace ShopManager
                 bool gift = Db.D(r["Gift"]) == 1;
                 if (gift && n.EndsWith(" (هدية)")) n = n.Substring(0, n.Length - " (هدية)".Length);
                 if (Math.Abs(q - 1) > 0.0001) n += " × " + q.ToString("0.##");
-                list.Add(new[] { n, gift ? "هدية" : (q * p).ToString("N0") });
+                list.Add(new[] { n, gift ? "هدية" : (q * p).ToString(Money.Format) });
             }
             foreach (DataRow r in Db.Query("SELECT Id + 0 AS sid, Discount FROM Sales WHERE CustomerId=@p0 AND IFNULL(Discount,0) > 0", id).Rows)
             {
                 List<string[]> list;
                 if (map.TryGetValue(Convert.ToInt64(r["sid"]), out list))
-                    list.Add(new[] { "خصم", "-" + Db.D(r["Discount"]).ToString("N0") });
+                    list.Add(new[] { "خصم", "-" + Db.D(r["Discount"]).ToString(Money.Format) });
             }
             return map;
         }

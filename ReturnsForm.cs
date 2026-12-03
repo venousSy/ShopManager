@@ -199,7 +199,7 @@ namespace ShopManager
             try
             {
                 double total = 0;
-                string fmt = (sale || cur == "SYP") ? "N0" : "N2";
+                string fmt = (sale || cur == "SYP") ? Money.Format : "N2";
                 foreach (DataGridViewRow r in grid.Rows)
                 {
                     double q = Db.Num(Convert.ToString(r.Cells["Qty"].Value));
@@ -208,8 +208,9 @@ namespace ShopManager
                     r.Cells["Value"].Value = v.ToString(fmt);
                     total += v;
                 }
+                total = Money.R(total);
                 if (!debtTouched)
-                    txtDebt.Text = (partyId > 0 && partyBal > 0) ? Math.Min(total, partyBal).ToString("0.##", Inv) : "0";
+                    txtDebt.Text = (partyId > 0 && Money.Pos(partyBal)) ? Money.R(Math.Min(total, partyBal)).ToString("0.##", Inv) : "0";
                 double debt = Db.Num(txtDebt.Text);
                 lblTotal.Text = total.ToString(fmt);
                 lblCash.Text = Math.Max(total - debt, 0).ToString(fmt);
@@ -222,7 +223,7 @@ namespace ShopManager
         {
             grid.EndEdit();
             if (curId <= 0) { UI.Warn(this, "حمّل فاتورة أولاً."); return; }
-            string fmt = (sale || cur == "SYP") ? "N0" : "N2";
+            string fmt = (sale || cur == "SYP") ? Money.Format : "N2";
             var lines = new System.Collections.Generic.List<double[]>();   // ProductId, Qty, Price, Cost
             var names = new System.Collections.Generic.List<string>();
             double total = 0;
@@ -234,17 +235,21 @@ namespace ShopManager
                 double prev = Db.Num(Convert.ToString(r.Cells["Prev"].Value));
                 if (q > sold - prev + 1e-9)
                 { UI.Warn(this, "الكمية المرتجعة للصنف \"" + r.Cells["Name"].Value + "\" أكبر من المتاح للإرجاع (" + (sold - prev).ToString("0.##") + ")."); return; }
+                // سعر مرتجع البيع مبلغ (لقرشين)، وكلفة قطعة المشتريات لستة أرقام (Money)
                 double price = Db.Num(Convert.ToString(r.Cells["Price"].Value));
-                lines.Add(new[] { Convert.ToDouble(r.Cells["PId"].Value, Inv), q, price, Db.Num(Convert.ToString(r.Cells["Cost"].Value)) });
+                price = sale ? Money.R(price) : Money.Cost(price);
+                lines.Add(new[] { Convert.ToDouble(r.Cells["PId"].Value, Inv), q, price, Money.Cost(Db.Num(Convert.ToString(r.Cells["Cost"].Value))) });
                 names.Add(Convert.ToString(r.Cells["Name"].Value));
                 total += q * price;
             }
             if (lines.Count == 0) { UI.Warn(this, "اكتب الكمية المرتجعة لصنف واحد على الأقل."); return; }
 
-            double debt = Db.Num(txtDebt.Text);
-            if (partyId == 0 && debt > 0) { UI.Warn(this, "لا يوجد " + (sale ? "زبون" : "مورد") + " مسجّل على هذه الفاتورة، فيُردّ المبلغ نقداً بالكامل."); return; }
-            if (debt < 0 || debt > total + 1e-9) { UI.Warn(this, "المبلغ المخصوم من الدين غير صحيح (يجب أن يكون بين 0 وقيمة المرتجع)."); return; }
-            double cash = total - debt;
+            total = Money.R(total);
+            double debt = Money.R(Db.Num(txtDebt.Text));
+            if (partyId == 0 && Money.Pos(debt)) { UI.Warn(this, "لا يوجد " + (sale ? "زبون" : "مورد") + " مسجّل على هذه الفاتورة، فيُردّ المبلغ نقداً بالكامل."); return; }
+            if (debt < 0 || Money.Pos(debt - total)) { UI.Warn(this, "المبلغ المخصوم من الدين غير صحيح (يجب أن يكون بين 0 وقيمة المرتجع)."); return; }
+            if (debt > total) debt = total;
+            double cash = Money.R(total - debt);
             if (!UI.Confirm(this, "حفظ مرتجع بقيمة " + total.ToString(fmt) + "؟\nيُخصم من الدين: " + debt.ToString(fmt) + "\nيُردّ/يُستردّ نقداً: " + cash.ToString(fmt))) return;
 
             string now = Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv);

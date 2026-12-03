@@ -40,7 +40,7 @@ namespace ShopManager
             ReloadAll();
         }
 
-        static string Fmt(double v) { return v.ToString("N0"); }
+        static string Fmt(double v) { return v.ToString(Money.Format); }
 
         void ReloadAll()
         {
@@ -192,7 +192,7 @@ namespace ShopManager
                 "GROUP BY si.Name ORDER BY 4 DESC LIMIT 100", d1, d2);
             UI.Col(grid, 0).FillWeight = 160;
             foreach (var n in new[] { "المبيعات", "الربح" })
-                if (grid.Columns[n] != null) { grid.Columns[n].DefaultCellStyle.Format = "N0"; grid.Columns[n].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter; }
+                if (grid.Columns[n] != null) { grid.Columns[n].DefaultCellStyle.Format = Money.Format; grid.Columns[n].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter; }
             if (grid.Columns["الكمية المباعة"] != null) { grid.Columns["الكمية المباعة"].DefaultCellStyle.Format = "0.##"; grid.Columns["الكمية المباعة"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter; }
         }
     }

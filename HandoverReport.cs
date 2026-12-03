@@ -147,7 +147,7 @@ namespace ShopManager
             string machine = HandoverReport.ThisMachine();
             var shifts = HandoverReport.ReceivedShifts(machine);
             bool profits = Session.Can(Perm.Profits);
-            Func<double, string> n = v => v.ToString("N0");
+            Func<double, string> n = v => v.ToString(ShopManager.Money.Format);
 
             // ---- العنوان ----
             var head = new Label
@@ -276,7 +276,7 @@ namespace ShopManager
             foreach (var c in cols)
                 if (g.Columns[c] != null)
                 {
-                    g.Columns[c].DefaultCellStyle.Format = "N0";
+                    g.Columns[c].DefaultCellStyle.Format = ShopManager.Money.Format;
                     g.Columns[c].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
                 }
         }

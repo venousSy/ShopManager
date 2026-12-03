@@ -839,7 +839,7 @@ namespace ShopManager
                     try { r.Cells["SellMode"].Value = "m"; r.Cells["MarginPct"].Value = (d.ChosenMargin * 100).ToString("0.##", Inv); }
                     finally { busy = false; }
                     Recalc();
-                    Status("عند حفظ الفاتورة: سعر مبيع \"" + name + "\" يصير " + Packs.Round5(unitSyp * (1 + d.ChosenMargin)).ToString("N0") +
+                    Status("عند حفظ الفاتورة: سعر مبيع \"" + name + "\" يصير " + Packs.Round5(unitSyp * (1 + d.ChosenMargin)).ToString(Money.Format) +
                            " ل.س (ربح " + (d.ChosenMargin * 100).ToString("0.##") + "%).", false);
                 }
                 else Status("سعر مبيع \"" + name + "\" يبقى كما هو.", false);
@@ -863,7 +863,7 @@ namespace ShopManager
                 r.Cells["Qty"].Value = "1";
                 r.Cells["Price"].Value = (q * old + amount).ToString("0.##", Inv);
                 ScrollTo(r.Index);
-                Status("أُضيف " + amount.ToString("N0") + " إلى سطر \"" + name + "\".", false);
+                Status("أُضيف " + Money.F(amount) + " إلى سطر \"" + name + "\".", false);
                 txtBarcode.Focus();
                 return;
             }
@@ -1410,23 +1410,25 @@ namespace ShopManager
                         ShowPricing(r);
                     }
                 }
-                double disc = Db.Num(txtDiscount.Text);
-                double net = Math.Max(sub - disc, 0);
+                sub = Money.R(sub);
+                double disc = Money.R(Db.Num(txtDiscount.Text));
+                double net = Money.R(Math.Max(sub - disc, 0));
                 // بيع لزبون مسمّى: الخانة الفارغة تعني "لم يُدخل بعد" (0)؛ غير ذلك تعني "مدفوع كامل"
-                double paid = string.IsNullOrWhiteSpace(txtPaid.Text) ? (NeedsPaid ? 0 : net) : Db.Num(txtPaid.Text);
-                double rem = Math.Max(net - paid, 0);
-                string f = sale ? "N0" : "N2";
-                lblSub.Text = sub.ToString(f);
-                lblNet.Text = net.ToString(f);
-                lblRemain.Text = rem.ToString(f);
-                lblRemain.ForeColor = rem > 0 ? Color.Firebrick : Color.DarkGreen;
+                double paid = Money.R(string.IsNullOrWhiteSpace(txtPaid.Text) ? (NeedsPaid ? 0 : net) : Db.Num(txtPaid.Text));
+                double rem = Money.R(Math.Max(net - paid, 0));
+                // البيع بالليرة: الكسر يظهر إن وُجد (747.5)؛ المشتريات قد تكون بالدولار فتبقى بقرشين
+                Func<double, string> f = v => sale ? Money.F(v) : v.ToString("N2");
+                lblSub.Text = f(sub);
+                lblNet.Text = f(net);
+                lblRemain.Text = f(rem);
+                lblRemain.ForeColor = Money.Pos(rem) ? Color.Firebrick : Color.DarkGreen;
                 if (sale)
                 {
                     // ما دُفع زيادة على الفاتورة يُعرض مخصوماً من الدين السابق (يُسأل عنه عند الحفظ)
                     double due = cachedPrev + rem - Math.Max(paid - net, 0);
-                    lblPrev.Text = cachedPrev.ToString("N0");
-                    lblDue.Text = due.ToString("N0");
-                    lblDue.ForeColor = due > 0 ? Color.Firebrick : Color.DarkGreen;
+                    lblPrev.Text = Money.F(cachedPrev);
+                    lblDue.Text = Money.F(due);
+                    lblDue.ForeColor = Money.Pos(due) ? Color.Firebrick : Color.DarkGreen;
                 }
             }
             finally { busy = false; }
@@ -1462,8 +1464,8 @@ namespace ShopManager
             {
                 if (print && sale) InvoicePrinter.ShowSale(id, true);
                 UI.Info(this, "تم تعديل" + (sale ? "فاتورة البيع" : "فاتورة المشتريات") + " رقم " + id + "." +
-                              (sale && lastExtra > 0 ? "\nوسُجّل " + lastExtra.ToString("N0") + " ل.س دفعةً من الدين السابق للزبون." :
-                               sale && editExtraAmt > 0 ? "\nوحُذفت الدفعة الزائدة السابقة (" + editExtraAmt.ToString("N0") + " ل.س) المسجّلة مع هذه الفاتورة." : ""));
+                              (sale && lastExtra > 0 ? "\nوسُجّل " + Money.F(lastExtra) + " ل.س دفعةً من الدين السابق للزبون." :
+                               sale && editExtraAmt > 0 ? "\nوحُذفت الدفعة الزائدة السابقة (" + Money.F(editExtraAmt) + " ل.س) المسجّلة مع هذه الفاتورة." : ""));
                 allowClose = true;
                 Close();
                 return;
@@ -1484,8 +1486,8 @@ namespace ShopManager
                 RestoreDraft(saved);
             });
             string msg = "تم حفظ " + (sale ? "فاتورة البيع" : "فاتورة المشتريات") + " رقم " + id;
-            if (sale && lastRemaining > 0) msg += " — وأُضيف المتبقي " + lastRemaining.ToString("N0") + " ل.س إلى ديون الزبون (يظهر في: الديون ← فواتير الدين)";
-            if (sale && lastExtra > 0) msg += " — وسُجّل " + lastExtra.ToString("N0") + " ل.س دفعةً من الدين السابق للزبون";
+            if (sale && Money.Pos(lastRemaining)) msg += " — وأُضيف المتبقي " + Money.F(lastRemaining) + " ل.س إلى ديون الزبون (يظهر في: الديون ← فواتير الدين)";
+            if (sale && lastExtra > 0) msg += " — وسُجّل " + Money.F(lastExtra) + " ل.س دفعةً من الدين السابق للزبون";
             if (!sale && lastChanged > 0) msg += " — وتحدّث سعر الشراء وسعر البيع لـ " + lastChanged + " صنف في قائمة الأصناف";
             Status(msg, false);
         }
@@ -1518,7 +1520,9 @@ namespace ShopManager
                 double newSell = mode == "s" ? Db.Num(Convert.ToString(r.Cells["Sell"].Value)) : 0;
                 if (mode == "m" && newMargin <= 0) { UI.Warn(this, "نسبة الربح غير صحيحة للصنف: " + r.Cells["Name"].Value + "\n(اكتب رقماً أكبر من صفر، أو امسح الخانة)"); return false; }
                 if (mode == "s" && newSell <= 0) { UI.Warn(this, "سعر المبيع غير صحيح للصنف: " + r.Cells["Name"].Value + "\n(اكتب سعراً أكبر من صفر، أو امسح الخانة)"); return false; }
-                lines.Add(new Line { Id = Convert.ToInt32(r.Cells["Id"].Value), Name = Convert.ToString(r.Cells["Name"].Value), Kind = kind, Qty = q * pcs, Price = gift ? 0 : p / pcs,
+                // سعر البيع مبلغ (لقرشين)، وكلفة قطعة المشتريات قد تكون 0.347083$ (لستة أرقام): Money
+                lines.Add(new Line { Id = Convert.ToInt32(r.Cells["Id"].Value), Name = Convert.ToString(r.Cells["Name"].Value), Kind = kind, Qty = q * pcs,
+                                     Price = gift ? 0 : (sale ? Money.R(p) : Money.Cost(p / pcs)),
                                      Barcode = Convert.ToString(r.Cells["Barcode"].Value) ?? "",
                                      Prev = Db.Num(Convert.ToString(r.Cells["Prev"].Value)) / pcs, Cost = Db.Num(Convert.ToString(r.Cells["Cost"].Value)), Gift = gift,
                                      Pack = sale ? "" : PackOf(r), Pieces = pcs, PackPrice = p,
@@ -1548,16 +1552,18 @@ namespace ShopManager
                 if (gifts.Count > 0) approvals.Add("هدية: " + string.Join("، ", gifts));
             }
 
+            // كل مبالغ الفاتورة تُقرَّب لقرشين قبل أي مقارنة أو حفظ (0.05 كغ × 1830 = 91.5 لا 91.50000000000001)
             double sub = 0;
             foreach (var l in lines) sub += l.Qty * l.Price;
-            double disc = Db.Num(txtDiscount.Text);
-            double net = Math.Max(sub - disc, 0);
+            sub = Money.R(sub);
+            double disc = Money.R(Db.Num(txtDiscount.Text));
+            double net = Money.R(Math.Max(sub - disc, 0));
             // فاتورة البيع لزبون مسمّى تحتاج المدفوع صراحةً (ولو 0 للبيع بالدين):
             // إن تُرك فارغاً تظهر نافذة لإدخاله فوراً، وبعد "موافق" يكمل الحفظ والطباعة كالمعتاد
             while (NeedsPaid && string.IsNullOrWhiteSpace(txtPaid.Text))
             {
                 string s = Prompt.Ask("المبلغ المدفوع",
-                    "صافي الفاتورة: " + net.ToString("N0") + " ل.س — كم دفع \"" + cmbParty.Text.Trim() + "\"؟\n(اكتب 0 إن كانت الفاتورة كلها دَيناً)");
+                    "صافي الفاتورة: " + Money.F(net) + " ل.س — كم دفع \"" + cmbParty.Text.Trim() + "\"؟\n(اكتب 0 إن كانت الفاتورة كلها دَيناً)");
                 if (s == null) { txtPaid.Focus(); return false; }   // أُغلقت النافذة: لا حفظ
                 if (!System.Text.RegularExpressions.Regex.IsMatch(s, "[0-9٠-٩۰-۹]"))
                 {
@@ -1566,29 +1572,30 @@ namespace ShopManager
                 }
                 txtPaid.Text = Db.Num(s).ToString("0.##", Inv);
             }
-            double paid = string.IsNullOrWhiteSpace(txtPaid.Text) ? net : Db.Num(txtPaid.Text);
+            double paid = Money.R(string.IsNullOrWhiteSpace(txtPaid.Text) ? net : Db.Num(txtPaid.Text));
             string party = ResolveParty(cmbParty.Text.Trim());
             lastExtra = 0; lastExtraPayId = 0;
             double extra = 0;
-            if (paid > net + 1e-9)
+            if (Money.Pos(paid - net))
             {
                 // الزبون دفع أكثر من الفاتورة: إمّا تسديد من دينه السابق، أو باقٍ رُدّ له نقداً
                 // تعديل فاتورة بزائد لم يتغيّر عمّا سُجّل دفعةً سابقاً: يبقى دفعة بلا سؤال
-                bool sameExtra = sale && editId > 0 && editExtraPayId > 0 && party == editPartyName && Math.Abs(paid - net - editExtraAmt) < 1e-9;
-                if (sameExtra) extra = paid - net;
+                bool sameExtra = sale && editId > 0 && editExtraPayId > 0 && party == editPartyName && Money.Zero(paid - net - editExtraAmt);
+                if (sameExtra) extra = Money.R(paid - net);
                 else if (sale && party != "" &&
-                    UI.Confirm(this, "المدفوع أكبر من صافي الفاتورة بـ " + (paid - net).ToString("N0") + " ل.س.\n" +
+                    UI.Confirm(this, "المدفوع أكبر من صافي الفاتورة بـ " + Money.F(paid - net) + " ل.س.\n" +
                                      "هل يُسجَّل الزائد دفعةً من الدين السابق للزبون \"" + party + "\"؟\n\n" +
                                      "(اختر \"لا\" إن كان الزائد قد رُدّ للزبون كباقٍ)"))
                 {
-                    extra = paid - net;
+                    extra = Money.R(paid - net);
                     approvals.Add("الزائد " + Audit.M(extra) + " ل.س سُجّل دفعةً من الدين السابق للزبون");
                 }
                 paid = net;
             }
-            double rem = Math.Max(net - paid, 0);
+            else if (Money.Zero(paid - net)) paid = net;
+            double rem = Money.R(Math.Max(net - paid, 0));
 
-            if (rem > 0 && party == "")
+            if (Money.Pos(rem) && party == "")
             {
                 UI.Warn(this, "المبلغ المتبقي (دين) يحتاج اسم " + (sale ? "الزبون" : "المورد") + ".");
                 return false;
@@ -1608,16 +1615,16 @@ namespace ShopManager
                 else
                 {
                     object cidp = Db.Scalar("SELECT Id FROM Customers WHERE Name=@p0", party);
-                    if (cidp != null && !(cidp is DBNull)) prevToStore = Db.CustomerBalance(Convert.ToInt32(cidp));
+                    if (cidp != null && !(cidp is DBNull)) prevToStore = Money.R(Db.CustomerBalance(Convert.ToInt32(cidp)));
                 }
             }
             // تنبيه تجاوز حدّ الدين
-            if (sale && rem > 0 && party != "")
+            if (sale && Money.Pos(rem) && party != "")
             {
                 double prevBal = prevToStore;
                 double limit = Db.DebtLimit;
                 if (prevBal + rem > limit &&
-                    !UI.Confirm(this, "⚠ تنبيه: دين الزبون \"" + party + "\" سيصبح " + (prevBal + rem).ToString("N0") + " ل.س وهو فوق الحد (" + limit.ToString("N0") + " ل.س).\nهل تريد المتابعة؟"))
+                    !UI.Confirm(this, "⚠ تنبيه: دين الزبون \"" + party + "\" سيصبح " + Money.F(prevBal + rem) + " ل.س وهو فوق الحد (" + Money.F(limit) + " ل.س).\nهل تريد المتابعة؟"))
                     return false;
                 if (prevBal + rem > limit) approvals.Add("تجاوز حد الدين: يصبح دين الزبون " + Audit.M(prevBal + rem) + " ل.س والحد " + Audit.M(limit));
             }
@@ -1696,7 +1703,7 @@ namespace ShopManager
                             if (l.Kind == "" && !l.Gift && cost > 0 && l.Price > 0 && l.Price < cost - 0.01)
                                 approvals.Add("بيع بأقل من الكلفة: " + l.Name + " بسعر " + Audit.M(l.Price) + " والكلفة " + Audit.M(cost));
                             Db.ExecTx(c, tx, "INSERT INTO SaleItems(SaleId,ProductId,Name,Qty,UnitPrice,UnitCost,Gift,Barcode) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7)",
-                                saleId, l.Id, l.Name, l.Qty, l.Price, cost, l.Gift ? 1 : 0, l.Kind == KindPending && l.Barcode != "" ? l.Barcode : null);
+                                saleId, l.Id, l.Name, l.Qty, l.Price, Money.Cost(cost), l.Gift ? 1 : 0, l.Kind == KindPending && l.Barcode != "" ? l.Barcode : null);
                             Db.ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)-@p0 WHERE Id=@p1", l.Qty, l.Id);
                         }
                         if (editId > 0 && editExtraPayId > 0)
@@ -1748,13 +1755,13 @@ namespace ShopManager
                                 Db.ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)-@p0 WHERE Id=@p1", oi[1], (int)oi[0]);
                             Db.ExecTx(c, tx, "DELETE FROM PurchaseItems WHERE PurchaseId=@p0", editId);
                             Db.ExecTx(c, tx, "UPDATE Purchases SET SupplierId=@p0, InvoiceNo=@p1, Currency=@p2, Rate=@p3, Total=@p4, Discount=@p5, Net=@p6, Paid=@p7, Remaining=@p8, NetSYP=@p9, PaidSYP=@p10, RemainingSYP=@p11 WHERE Id=@p12",
-                                pid, txtInvNo.Text.Trim(), cur, prate, sub, disc, net, paid, rem, net * prate, paid * prate, rem * prate, editId);
+                                pid, txtInvNo.Text.Trim(), cur, prate, sub, disc, net, paid, rem, Money.R(net * prate), Money.R(paid * prate), Money.R(rem * prate), editId);
                             purId = editId;
                         }
                         else
                         {
                             Db.ExecTx(c, tx, "INSERT INTO Purchases(Date,SupplierId,InvoiceNo,Currency,Rate,Total,Discount,Net,Paid,Remaining,NetSYP,PaidSYP,RemainingSYP) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10,@p11,@p12)",
-                                now, pid, txtInvNo.Text.Trim(), cur, prate, sub, disc, net, paid, rem, net * prate, paid * prate, rem * prate);
+                                now, pid, txtInvNo.Text.Trim(), cur, prate, sub, disc, net, paid, rem, Money.R(net * prate), Money.R(paid * prate), Money.R(rem * prate));
                             purId = Db.LastId(c, tx);
                             tag.Rename(kind + purId);
                         }
@@ -1767,7 +1774,7 @@ namespace ShopManager
                                 // آخر سعر للعلبة يُحفظ بعملة رابطها (يظهر عند مسحها في المرة القادمة)
                                 string linkCur = Convert.ToString(Db.ScalarTx(c, tx, "SELECT Currency FROM PackBarcodes WHERE Barcode=@p0", l.Pack));
                                 double back = linkCur == cur || linkCur == "" ? l.PackPrice : (cur == "SYP" ? l.PackPrice / rate : l.PackPrice * prate);
-                                Db.ExecTx(c, tx, "UPDATE PackBarcodes SET PackCost=@p0, Currency=@p1 WHERE Barcode=@p2", back, linkCur == "" ? cur : linkCur, l.Pack);
+                                Db.ExecTx(c, tx, "UPDATE PackBarcodes SET PackCost=@p0, Currency=@p1 WHERE Barcode=@p2", Money.Cost(back), linkCur == "" ? cur : linkCur, l.Pack);
                             }
                             // نسبة ربح جديدة (من عمود النسبة أو تنبيه السعر): تُكتب قبل التحديث التالي فيُحسب سعر المبيع منها
                             if (l.SellMode == "m")

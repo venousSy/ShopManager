@@ -250,7 +250,7 @@ namespace ShopManager
         void ShowQuickTotal()
         {
             double q = Db.Num(txtQQty.Text), pr = Db.Num(txtQPrice.Text);
-            lblQTotal.Text = q > 0 && pr > 0 ? "المجموع: " + (q * pr).ToString("N0") + " ل.س" : "";
+            lblQTotal.Text = q > 0 && pr > 0 ? "المجموع: " + (q * pr).ToString(Money.Format) + " ل.س" : "";
         }
 
         void AcceptQuick()

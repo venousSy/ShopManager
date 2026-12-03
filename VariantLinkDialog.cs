@@ -190,7 +190,7 @@ namespace ShopManager
                 foreach (var it in items)
                 {
                     string state = it.Member ? "عضو حالي" : it.OtherGroup != "" ? "يُنقل من: " + it.OtherGroup : "يُربط";
-                    int i = grid.Rows.Add(it.Id, state, it.Name, it.Member ? it.Name : Variants.ProposeName(GroupName, it.Name), it.Sell.ToString("N0"), false);
+                    int i = grid.Rows.Add(it.Id, state, it.Name, it.Member ? it.Name : Variants.ProposeName(GroupName, it.Name), it.Sell.ToString(Money.Format), false);
                     if (it.Member) grid.Rows[i].Cells["New"].ReadOnly = true;
                     if (!it.Member)
                     {
@@ -205,7 +205,7 @@ namespace ShopManager
                 // خيارات السعر: سعر أي منتج في القائمة، أو سعر جديد
                 cmbPrice.Items.Clear();
                 foreach (var it in items.Where(x => x.Sell > 0 || x.Cost > 0))
-                    cmbPrice.Items.Add(new PriceOpt { Id = it.Id, Text = "سعر " + it.Name + ": بيع " + it.Sell.ToString("N0") + (it.Cost > 0 ? "، شراء " + it.Cost.ToString("0.###", CultureInfo.InvariantCulture) + (it.Cur == "USD" ? "$" : "") : "") });
+                    cmbPrice.Items.Add(new PriceOpt { Id = it.Id, Text = "سعر " + it.Name + ": بيع " + it.Sell.ToString(Money.Format) + (it.Cost > 0 ? "، شراء " + it.Cost.ToString("0.###", CultureInfo.InvariantCulture) + (it.Cur == "USD" ? "$" : "") : "") });
                 cmbPrice.Items.Add(new PriceOpt { Id = 0, Text = "سعر جديد (اكتبه)" });
                 var firstMember = items.FirstOrDefault(x => x.Member && (x.Sell > 0 || x.Cost > 0));
                 var pick = firstMember ?? items.FirstOrDefault(x => x.Sell > 0 || x.Cost > 0);
@@ -267,7 +267,7 @@ namespace ShopManager
             for (int i = 0; i < items.Count; i++)
             {
                 if (Out(i)) continue;
-                if (Math.Abs(items[i].Sell - sell) > 1e-9) changes.Add(items[i].Name + ": " + items[i].Sell.ToString("N0") + " ← " + sell.ToString("N0"));
+                if (Math.Abs(items[i].Sell - sell) > 1e-9) changes.Add(items[i].Name + ": " + items[i].Sell.ToString(Money.Format) + " ← " + sell.ToString(Money.Format));
             }
             string how = margin >= 0 && cost > 0 ? "ربح " + (margin * 100).ToString("0", CultureInfo.InvariantCulture) + "%" + (cur == "USD" ? "، ويتغيّر مع سعر الصرف" : "") : sell > 0 ? "سعر بيع ثابت" : "بلا سعر الآن";
             if (changes.Count == 0) { lblPrice.Text = "✓ " + how + ". لن يتغيّر سعر بيع أي منتج."; lblPrice.ForeColor = Color.DarkGreen; }

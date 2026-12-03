@@ -100,8 +100,8 @@ namespace ShopManager
                 if (!cust) { double u = Db.D(r[ColUsd]); if (u > 0) sumUsd += u; }
             }
             lblTotal.Text = cust
-                ? "إجمالي ما لنا عند الزبائن: " + sumSyp.ToString("N0") + " ل.س   |   العدد: " + tbl.Rows.Count
-                : "إجمالي ما علينا للموردين:  " + sumUsd.ToString("N2") + " $   و   " + sumSyp.ToString("N0") + " ل.س   |   العدد: " + tbl.Rows.Count;
+                ? "إجمالي ما لنا عند الزبائن: " + sumSyp.ToString(Money.Format) + " ل.س   |   العدد: " + tbl.Rows.Count
+                : "إجمالي ما علينا للموردين:  " + sumUsd.ToString("N2") + " $   و   " + sumSyp.ToString(Money.Format) + " ل.س   |   العدد: " + tbl.Rows.Count;
         }
 
         void ApplyFilter()

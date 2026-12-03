@@ -188,7 +188,7 @@ namespace ShopManager
                     double bal = Db.D(r["Bal"]);
                     total += bal;
                     float h1 = text(Convert.ToString(r["Name"]), fItem, right, xName, cName - 2);
-                    float h2 = text(bal.ToString("N0"), fItem, num, xBal, cBal);
+                    float h2 = text(bal.ToString(Money.Format), fItem, num, xBal, cBal);
                     text(Convert.ToString(r["LastDate"]), fDate, num, xDate, cDate);
                     y += Math.Max(h1, h2) + 1;
                     if (i < t.Rows.Count - 1) rule(thin, 1.5f);
@@ -200,7 +200,7 @@ namespace ShopManager
                 text(t.Rows.Count.ToString(), fTotal, num, L, W * 0.45f);
                 y += l1;
                 float l2 = text("المجموع (ل.س)", fTotal, right, L + W * 0.45f, W * 0.55f);   // العملة في العنوان: بجانب الرقم ينقلب ترتيبها
-                text(total.ToString("N0"), fTotal, num, L, W * 0.45f);
+                text(total.ToString(Money.Format), fTotal, num, L, W * 0.45f);
                 y += l2;
                 return y + 30;   // فراغ قبل القصّ
             }
