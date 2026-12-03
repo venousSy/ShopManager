@@ -277,7 +277,7 @@ namespace ShopManager
             double sales = Db.D(Db.Scalar("SELECT IFNULL(SUM(Net),0) FROM Sales WHERE substr(Date,1,10)=@p0", today));
             long count = Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM Sales WHERE substr(Date,1,10)=@p0", today));
             double cogs = Db.D(Db.Scalar("SELECT IFNULL(SUM(si.Qty*si.UnitCost),0) FROM SaleItems si JOIN Sales s ON s.Id=si.SaleId WHERE substr(s.Date,1,10)=@p0", today));
-            long overLimit = Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM (" + Sql.CustomerBaseSql() + ") WHERE Bal>" + Db.DebtLimit.ToString(CultureInfo.InvariantCulture)));
+            long overLimit = Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM (" + Sql.CustomerBaseSql() + ") WHERE Archived=0 AND Bal>" + Db.DebtLimit.ToString(CultureInfo.InvariantCulture)));
             long expiring = 0, pending = 0;
             try { expiring = ExpiryUtil.CountAlerts(); } catch { }
             try { if (Session.Can(Perm.Products)) pending = PendingProducts.Count(); } catch { }

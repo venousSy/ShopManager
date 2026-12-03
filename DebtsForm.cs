@@ -101,6 +101,9 @@ namespace ShopManager
                 {
                     bool over = g.Columns["تنبيه"] != null && Convert.ToString(r.Cells["تنبيه"].Value) != "";
                     if (over) { r.DefaultCellStyle.ForeColor = Color.DarkRed; r.DefaultCellStyle.Font = new Font("Segoe UI", 12, FontStyle.Bold); }
+                    // زبون مؤرشف بقي عليه دين: يظهر هنا معلّماً (الأرشفة لا تُسقط الدين)
+                    if (g.Columns["الحالة"] != null && Convert.ToString(r.Cells["الحالة"].Value).Contains(Sql.ArchivedTag))
+                        r.DefaultCellStyle.BackColor = Color.FromArgb(238, 238, 238);
                 }
             }
             int days = Db.FreezeDays;
@@ -153,7 +156,7 @@ namespace ShopManager
             Func<DataRow, bool> over = r => r.Table.Columns.Contains("تنبيه") && Convert.ToString(r["تنبيه"]) != "";
             ExcelExport.Save(this, "الديون",
                 new ExcelSheet { Name = "ديون جارية", Title = "ديون الزبائن الجارية " + when, Table = Db.Query(Sql.CustomerBalances(0, "Bal DESC")),
-                                 Hide = new[] { "Id", "الحالة" }, Totals = new[] { ColSyp }, Highlight = over },
+                                 Hide = new[] { "Id" }, Totals = new[] { ColSyp }, Highlight = over },
                 new ExcelSheet { Name = "ديون مجمدة", Title = "الديون المجمّدة " + when, Table = Db.Query(Sql.CustomerBalances(1, "Bal DESC")),
                                  Hide = new[] { "Id" }, Totals = new[] { ColSyp }, Highlight = over },
                 new ExcelSheet { Name = "ديون الموردين", Title = "ما علينا للموردين " + when, Table = Db.Query(Sql.PartyBalances(false)),

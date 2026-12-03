@@ -106,7 +106,7 @@ namespace ShopManager
                 Db.Exec("UPDATE Payments SET Amount=@p0, Note=@p1, PartyId=@p2 WHERE Id=@p3 AND PartyType='C'", Money.R(amount), note, custId, p.Id);
             var back = ch.End();
             if (undo != null) undo.Push("تعديل دفعة " + p.CustName, back);
-            if (moved) Db.Unfreeze(custId);      // مثل أي دفعة جديدة: تعيد دين الزبون المجمّد إلى الجاري
+            if (moved) Db.Touch(custId);      // مثل أي دفعة جديدة: تعيد دين الزبون المجمّد إلى الجاري
 
             AskPrint(owner, custId, newName);
             if (moved) AskPrint(owner, p.CustId, p.CustName);
@@ -186,8 +186,10 @@ namespace ShopManager
             lblBal.Location = new Point(16, 205); lblBal.Size = new Size(488, 50);
             Controls.Add(lblBal);
 
-            custs = Db.Query("SELECT Id, Name FROM Customers ORDER BY Name");
-            foreach (DataRow r in custs.Rows) cmbCust.Items.Add(Convert.ToString(r["Name"]));
+            // كل الزبائن يُقبلون بالاسم الكامل، لكن المؤرشفون لا يُقترحون (نقل الدفعة إليه يُرجعه من الأرشيف)
+            custs = Db.Query("SELECT Id, Name, IFNULL(Archived,0) AS Archived FROM Customers ORDER BY Name");
+            foreach (DataRow r in custs.Rows)
+                if (Convert.ToInt32(r["Archived"]) == 0 || Convert.ToString(r["Name"]) == custName) cmbCust.Items.Add(Convert.ToString(r["Name"]));
             cmbCust.Text = custName;
             txtAmount.Text = amount.ToString("0.##", CultureInfo.InvariantCulture);
             txtNote.Text = note;

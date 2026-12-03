@@ -286,20 +286,31 @@ namespace ShopManager
 
         const string CustomerBase =
             "SELECT c.Id AS Id, c.Name AS Name, IFNULL(c.Phone,'') AS Phone, IFNULL(c.Note,'') AS Note, IFNULL(c.Frozen,0) AS Frozen, " +
-            "{BAL} AS Bal, {LAST} AS LastDate FROM Customers c";
+            "IFNULL(c.Archived,0) AS Archived, {BAL} AS Bal, {LAST} AS LastDate FROM Customers c";
 
         public static string CustomerBaseSql()
         {
             return CustomerBase.Replace("{BAL}", CustBal("c.Id")).Replace("{LAST}", CustLast("c.Id"));
         }
 
-        /// <summary>frozenMode: -1 الكل، 0 الجارية، 1 المجمّدة. order: Name أو Bal DESC.</summary>
-        public static string CustomerBalances(int frozenMode, string order)
+        public const string ArchivedTag = "مؤرشف";
+
+        /// <summary>المؤرشفون في قوائم الأرصدة: Hide لا يظهرون، WithBalance فقط من بقي له أو عليه رصيد، All الكل.</summary>
+        public enum Arch { Hide, WithBalance, All }
+
+        /// <summary>frozenMode: -1 الكل، 0 الجارية، 1 المجمّدة. order: Name أو Bal DESC.
+        /// المؤرشف المدين يبقى في صفحة الديون (WithBalance) ومعلّماً "مؤرشف" في عمود الحالة.</summary>
+        public static string CustomerBalances(int frozenMode, string order, Arch arch = Arch.WithBalance)
         {
-            string where = frozenMode < 0 ? "" : " WHERE Frozen=" + frozenMode;
+            var conds = new List<string>();
+            if (frozenMode >= 0) conds.Add("Frozen=" + frozenMode);
+            if (arch == Arch.Hide) conds.Add("Archived=0");
+            if (arch == Arch.WithBalance) conds.Add("(Archived=0 OR ABS(Bal)>" + Money.SqlEps + ")");
+            string where = conds.Count == 0 ? "" : " WHERE " + string.Join(" AND ", conds);
             string lim = Db.DebtLimit.ToString(System.Globalization.CultureInfo.InvariantCulture);
             return "SELECT Id, Name AS \"الاسم\", Phone AS \"الهاتف\", Bal AS \"الرصيد (ل.س)\", LastDate AS \"آخر حركة\", " +
-                   "CASE WHEN Frozen=1 THEN 'مجمد' ELSE '' END AS \"الحالة\", " +
+                   "TRIM(CASE WHEN Frozen=1 THEN 'مجمد' ELSE '' END || CASE WHEN Frozen=1 AND Archived=1 THEN '، ' ELSE '' END || " +
+                   "CASE WHEN Archived=1 THEN '" + ArchivedTag + "' ELSE '' END) AS \"الحالة\", " +
                    "CASE WHEN Bal>" + lim + " THEN '⚠ فوق الحد' ELSE '' END AS \"تنبيه\", Note AS \"ملاحظة\" " +
                    "FROM (" + CustomerBaseSql() + ")" + where + " ORDER BY " + order;
         }
@@ -319,9 +330,9 @@ namespace ShopManager
                    " - IFNULL((SELECT SUM(DebtReduction) FROM PurchaseReturns WHERE SupplierId=" + idExpr + " AND IFNULL(Currency,'SYP')='" + cur + "'),0))";
         }
 
-        public static string PartyBalances(bool customers)
+        public static string PartyBalances(bool customers, bool showArchived = false)
         {
-            if (customers) return CustomerBalances(-1, "Name");
+            if (customers) return CustomerBalances(-1, "Name", showArchived ? Arch.All : Arch.Hide);
             return "SELECT p.Id, p.Name AS \"الاسم\", IFNULL(p.Phone,'') AS \"الهاتف\", " +
                    SupBalExpr("p.Id", "USD") + " AS \"الرصيد ($)\", " + SupBalExpr("p.Id", "SYP") + " AS \"الرصيد (ل.س)\" " +
                    "FROM Suppliers p ORDER BY p.Name";
@@ -630,7 +641,7 @@ namespace ShopManager
                     customer ? "C" : "S", id, amount, "", cur, rate);
                 pid = Db.LastId(c, tx);
                 tx.Commit();
-                if (customer) Db.Unfreeze(id);     // أي دفعة تعيد الدين المجمّد إلى الجاري
+                if (customer) Db.Touch(id);     // أي دفعة تعيد الدين المجمّد إلى الجاري وتُخرج الزبون من الأرشيف
             }
             // الزبون واقف أمامنا: يُطبع له كشف حسابه بعد الدفعة فوراً، وصلاً بما دفع
             if (customer)

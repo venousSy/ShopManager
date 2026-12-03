@@ -450,7 +450,9 @@ namespace ShopManager
         {
             string current = cmbParty.Text;
             cmbParty.Items.Clear();
-            var t = Db.Query("SELECT Id, Name FROM " + (sale ? "Customers" : "Suppliers") + " ORDER BY Name");
+            // الزبون المؤرشف لا يُقترح؛ كتابة اسمه كاملاً تسأل عن إرجاعه عند الحفظ (ResolveParty)
+            var t = Db.Query(sale ? "SELECT Id, Name FROM Customers WHERE IFNULL(Archived,0)=0 ORDER BY Name"
+                                  : "SELECT Id, Name FROM Suppliers ORDER BY Name");
             foreach (DataRow r in t.Rows) cmbParty.Items.Add(Convert.ToString(r["Name"]));
             partySearch = new SmartSearch(t);
             settingParty = true;
@@ -555,13 +557,22 @@ namespace ShopManager
 
         /// <summary>
         /// اسم غير مسجّل عند الحفظ: يُقترح أقرب اسم مسجّل (خطأ إملائي أو كلمات بترتيب آخر) قبل إنشاء زبون/مورد جديد.
-        /// يعيد الاسم المعتمد (المقترح إن قبله المستخدم، وإلا المكتوب كما هو).
+        /// يعيد الاسم المعتمد (المقترح إن قبله المستخدم، وإلا المكتوب كما هو)، أو null إن رفض إرجاع زبون مؤرشف (لا تُحفظ الفاتورة).
         /// </summary>
         string ResolveParty(string party)
         {
             if (party == "" || partySearch == null) return party;
             string table = sale ? "Customers" : "Suppliers";
-            if (Db.Scalar("SELECT 1 FROM " + table + " WHERE Name=@p0", party) != null) return party;
+            if (Db.Scalar("SELECT 1 FROM " + table + " WHERE Name=@p0", party) != null)
+            {
+                // زبون مؤرشف: البيع الجديد يُرجعه إلى القائمة (Db.Touch)، فيُسأل أولاً. تعديل فاتورته القديمة لا يسأل ولا يُرجعه.
+                bool sameEdit = editId > 0 && party == editPartyName;
+                if (sale && !sameEdit &&
+                    Convert.ToInt32(Db.Scalar("SELECT IFNULL(Archived,0) FROM Customers WHERE Name=@p0", party) ?? 0) == 1 &&
+                    !UI.Confirm(this, "الزبون \"" + party + "\" مؤرشف.\n\nترجعه إلى قائمة الزبائن وتسجّل الفاتورة عليه؟"))
+                    return null;
+                return party;
+            }
             var hits = partySearch.Search(party, 1, 0.5);
             if (hits.Count == 0) return party;
             string who = sale ? "الزبون" : "المورد";
@@ -1580,6 +1591,7 @@ namespace ShopManager
             // المدفوع يُكتب باليد: رقم بطول باركود فيه غلط (يصير دفعة زائدة بمبلغ خيالي)
             if (Money.TooBig(paid) && !Money.TooBig(net)) { UI.Warn(this, "المدفوع: " + Money.TooBigText(paid)); txtPaid.Focus(); txtPaid.SelectAll(); return false; }
             string party = ResolveParty(cmbParty.Text.Trim());
+            if (party == null) return false;
             lastExtra = 0; lastExtraPayId = 0;
             double extra = 0;
             if (Money.Pos(paid - net))
@@ -1818,7 +1830,12 @@ namespace ShopManager
                     lastRemaining = sale ? rem : 0;
                     lastChanged = 0;
                     if (!sale) foreach (var l in lines) if ((l.Price > 0 && Math.Abs(l.Price - l.Prev) > 1e-9) || l.SellMode != "") lastChanged++;
-                    if (sale && partyId != 0) Db.Unfreeze(partyId);     // أي بيع جديد يُعيد الدين إلى الجاري
+                    // أي بيع جديد يُعيد الدين إلى الجاري ويُخرج الزبون من الأرشيف؛ تعديل فاتورة قديمة لنفس الزبون لا يُخرجه من الأرشيف
+                    if (sale && partyId != 0)
+                    {
+                        if (editId > 0 && party == editPartyName) Db.Unfreeze(partyId);
+                        else Db.Touch(partyId);
+                    }
                     return true;
                 }
                 catch (Exception ex)

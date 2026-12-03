@@ -399,6 +399,18 @@ namespace ShopManager
             Exec("UPDATE Customers SET Frozen=0, FrozenDate=NULL WHERE Id=@p0 AND IFNULL(Frozen,0)=1", customerId);
         }
 
+        /// <summary>حركة جديدة على الزبون (بيع، دفعة، مرتجع): تُعيد دينه إلى الجاري وتُخرجه من الأرشيف.</summary>
+        public static void Touch(int customerId)
+        {
+            Unfreeze(customerId);
+            Exec("UPDATE Customers SET Archived=0, ArchivedAt=NULL WHERE Id=@p0 AND IFNULL(Archived,0)=1", customerId);
+        }
+
+        public static bool IsArchived(int customerId)
+        {
+            return Convert.ToInt32(Scalar("SELECT IFNULL(Archived,0) FROM Customers WHERE Id=@p0", customerId) ?? 0) == 1;
+        }
+
         /// <summary>يجمّد ديون الزبائن التي مضى عليها أكثر من N يوم بلا حركة، ويعيدها (للتنبيه).</summary>
         public static DataTable FreezeStaleDebts()
         {
@@ -607,10 +619,20 @@ namespace ShopManager
                  "Note TEXT, Debit REAL DEFAULT 0, Credit REAL DEFAULT 0, Source TEXT)");
             Exec("CREATE INDEX IF NOT EXISTS ix_custledger_cust ON CustomerLedger(CustomerId, Seq)");
             // ملاحظة حرة على الزبون (مثل سقف الدين أو "واقف حتى إشعار آخر")
-            bool hasNote = false;
+            bool hasNote = false, hasArch = false;
             foreach (DataRow r in Query("PRAGMA table_info(Customers)").Rows)
-                if (Convert.ToString(r["name"]) == "Note") hasNote = true;
+            {
+                string cn = Convert.ToString(r["name"]);
+                if (cn == "Note") hasNote = true;
+                if (cn == "Archived") hasArch = true;
+            }
             if (!hasNote) Exec("ALTER TABLE Customers ADD COLUMN Note TEXT");
+            // أرشفة الزبون: يختفي من قائمة الزبائن واقتراحات الفاتورة وإيصال الأرصدة، ودينه يبقى محسوباً
+            if (!hasArch)
+            {
+                Exec("ALTER TABLE Customers ADD COLUMN Archived INTEGER DEFAULT 0");
+                Exec("ALTER TABLE Customers ADD COLUMN ArchivedAt TEXT");
+            }
             // الأسطر التي يطويها المستخدم بنفسه في كشف حساب الزبون (من سطر إلى سطر، بمفتاح ثابت لكل سطر مثل S12 أو L345)
             Exec("CREATE TABLE IF NOT EXISTS StatementFolds(Id INTEGER PRIMARY KEY AUTOINCREMENT, CustomerId INTEGER NOT NULL, FromKey TEXT NOT NULL, ToKey TEXT NOT NULL)");
 

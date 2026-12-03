@@ -286,7 +286,7 @@ namespace ShopManager
                 }
                 catch (Exception ex) { tx.Rollback(); UI.Warn(this, "تعذّر الحفظ: " + ex.Message); return; }
             }
-            if (sale && partyId > 0) Db.Unfreeze(partyId);
+            if (sale && partyId > 0) Db.Touch(partyId);
             bool wasSale = sale;
             long rr = rid;
             undo.Push("مرتجع رقم " + rr, () => Db.CancelReturn(wasSale, rr));

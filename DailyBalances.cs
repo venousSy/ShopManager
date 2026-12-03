@@ -61,7 +61,7 @@ namespace ShopManager
         /// <summary>الزبائن الذين عليهم رصيد مستحق، بالترتيب الأبجدي.</summary>
         static DataTable Load()
         {
-            return Db.Query("SELECT Name, Bal, LastDate FROM (" + Sql.CustomerBaseSql() + ") WHERE Bal > 0.5 ORDER BY Name");
+            return Db.Query("SELECT Name, Bal, LastDate FROM (" + Sql.CustomerBaseSql() + ") WHERE Bal > 0.5 AND Archived=0 ORDER BY Name");
         }
 
         /// <param name="preview">معاينة على الشاشة بدل الطباعة.</param>
