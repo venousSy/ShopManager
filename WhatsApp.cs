@@ -192,12 +192,7 @@ namespace ShopManager
                     if (draw) g.DrawString(shop, fShop, Brushes.Black, new RectangleF(M, y, inner, hs), ctr);
                     y += hs;
                 }
-                if (!string.IsNullOrWhiteSpace(phone))
-                {
-                    float hp = g.MeasureString(phone, fInfo).Height + 2;
-                    if (draw) g.DrawString(phone, fInfo, Brushes.Black, new RectangleF(M, y, inner, hp), ctr);
-                    y += hp;
-                }
+                if (!string.IsNullOrWhiteSpace(phone)) y += Brand.PhoneLine(g, phone, fInfo, M, inner, y, draw, true) + 2;
                 y += 6;
                 float hb = g.MeasureString("كشف حساب", fBanner).Height + 10;
                 if (draw)
@@ -303,6 +298,12 @@ namespace ShopManager
                 y += hBig + 12;
                 float ht = g.MeasureString("شكراً لتعاملكم معنا", fInfo).Height + 4;
                 if (draw) g.DrawString("شكراً لتعاملكم معنا", fInfo, Brushes.Black, new RectangleF(M, y, inner, ht), ctr);
+                if (Brand.ShowFacebook)
+                {
+                    y += ht + 8;
+                    // في منتصف الصورة بعرض النصف تقريباً: الباركود وبجانبه العنوان واسم الصفحة
+                    ht = Brand.FacebookBlock(g, M + inner * 0.22f, inner * 0.56f, y, 150, fInfoB, fBanner, fInfo, draw, true);
+                }
                 return y + ht + 18;
             }
         }

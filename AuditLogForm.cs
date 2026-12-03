@@ -418,7 +418,8 @@ namespace ShopManager
 
         static readonly Dictionary<string, string> SettingNames = new Dictionary<string, string>
         {
-            { "rate", "سعر الصرف" }, { "shop_name", "اسم المحل" }, { "shop_phone", "هاتف المحل" }, { "opening_cash", "النقد الافتتاحي في الصندوق" },
+            { "rate", "سعر الصرف" }, { "shop_name", "اسم المحل" }, { "shop_phone", "هاتف المحل" }, { "phone_whatsapp", "إشارة واتساب بجانب الرقم" },
+            { "facebook_url", "رابط صفحة فيسبوك" }, { "facebook_name", "اسم صفحة فيسبوك" }, { "facebook_on_receipt", "باركود فيسبوك في الإيصال" }, { "opening_cash", "النقد الافتتاحي في الصندوق" },
             { "opening_capital", "رأس المال المبدئي" }, { "debt_limit", "حد الدين" }, { "freeze_days", "أيام تجميد الدين" }, { "min_margin", "أقل نسبة ربح (%)" },
             { "print_mode", "نوع الطباعة" }, { "receipt_printer", "طابعة الإيصالات" }, { "auto_print", "الطباعة التلقائية" }, { "stock_warning", "تنبيه المخزون" },
             { "daily_bal_print", "طباعة أرصدة الزبائن يومياً" }, { "daily_bal_time", "ساعة طباعة الأرصدة" }, { "expiry_warn_days", "أيام التنبيه قبل الصلاحية" },

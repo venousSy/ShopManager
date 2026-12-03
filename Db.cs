@@ -664,6 +664,8 @@ namespace ShopManager
 
             Exec("INSERT OR IGNORE INTO Settings(K,V) VALUES('shop_name','اسم المحل')");
             Exec("INSERT OR IGNORE INTO Settings(K,V) VALUES('shop_phone','')");
+            // صفحة المحل على فيسبوك: باركود QR أسفل إيصال البيع وكشف الحساب (يُغيَّر من الإعدادات)
+            Exec("INSERT OR IGNORE INTO Settings(K,V) VALUES('facebook_url',@p0)", Brand.DefaultFacebookUrl);
             Exec("INSERT OR IGNORE INTO Settings(K,V) VALUES('rate','151')");
             Exec("INSERT OR IGNORE INTO Settings(K,V) VALUES('opening_cash','0')");
             Exec("INSERT OR IGNORE INTO Settings(K,V) VALUES('opening_capital','0')");

@@ -9,6 +9,10 @@ namespace ShopManager
     {
         readonly TextBox txtName = new TextBox();
         readonly TextBox txtPhone = new TextBox();
+        readonly CheckBox chkWhatsApp = new CheckBox { Text = "عليه واتساب", AutoSize = true, Margin = new Padding(6, 6, 0, 0) };
+        readonly TextBox txtFbUrl = new TextBox();
+        readonly TextBox txtFbName = new TextBox();
+        readonly CheckBox chkFbReceipt = new CheckBox { Text = "اطبع الباركود", AutoSize = true, Margin = new Padding(6, 6, 0, 0) };
         readonly TextBox txtRate = new TextBox();
         readonly TextBox txtCash = new TextBox();
         readonly TextBox txtCapital = new TextBox();
@@ -43,7 +47,10 @@ namespace ShopManager
             tl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46));
             tl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54));
             Row(tl, "اسم المحل (يظهر في الفاتورة)", txtName);
-            Row(tl, "الهاتف / العنوان", txtPhone);
+            // الهاتف وبجانبه "عليه واتساب"، ورابط فيسبوك وبجانبه "اطبع الباركود": سطر واحد لكل منهما
+            Row(tl, "الهاتف / العنوان (إشارة واتساب بجانبه)", WithCheck(txtPhone, chkWhatsApp));
+            Row(tl, "رابط صفحة فيسبوك (للباركود)", WithCheck(txtFbUrl, chkFbReceipt));
+            Row(tl, "اسم الصفحة على فيسبوك (بجانب الباركود)", txtFbName);
             Row(tl, "سعر صرف الدولار (ل.س)", txtRate);
             Row(tl, "النقد الافتتاحي في الصندوق (ل.س)", txtCash);
             Row(tl, "رأس المال المبدئي (اختياري، للمقارنة)", txtCapital);
@@ -124,7 +131,11 @@ namespace ShopManager
             Controls.Add(grid);
             Controls.Add(btnSave);
             Controls.Add(tl);
-            Load += (a, b) => FitToScreen(tl.Height + btnSave.Height + grid.Height + info.Height + 8);
+            Load += (a, b) =>
+            {
+                FitToScreen(tl.Height + btnSave.Height + grid.Height + info.Height + 8);
+                ActiveControl = txtName;   // وإلا يأخذ أول زر التركيز فتفتح النافذة منزلقة إلى الأسفل حين يلزمها شريط تمرير
+            };
         }
 
         /// <summary>ارتفاع النافذة = محتواها، وبحد أقصى مساحة الشاشة (فوق شريط المهام) مع شريط تمرير إن لزم.</summary>
@@ -136,6 +147,18 @@ namespace ShopManager
             if (contentHeight + frame > wa.Height) AutoScroll = true;
             Height = h;
             Top = Math.Max(wa.Top, wa.Top + (wa.Height - h) / 2);
+        }
+
+        /// <summary>مربع نص يملأ العرض ومربع اختيار على يساره، في خلية واحدة.</summary>
+        static Control WithCheck(TextBox tb, CheckBox chk)
+        {
+            var p = new TableLayoutPanel { ColumnCount = 2, RowCount = 1, Height = tb.PreferredHeight, Margin = new Padding(0), Padding = new Padding(0) };
+            p.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            p.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            tb.Dock = DockStyle.Fill; tb.Margin = new Padding(0);
+            p.Controls.Add(tb, 0, 0);
+            p.Controls.Add(chk, 1, 0);
+            return p;
         }
 
         static void Row(TableLayoutPanel tl, string label, Control tb)
@@ -150,6 +173,10 @@ namespace ShopManager
         {
             txtName.Text = Db.Get("shop_name");
             txtPhone.Text = Db.Get("shop_phone");
+            chkWhatsApp.Checked = Brand.PhoneIsWhatsApp;
+            txtFbUrl.Text = Brand.FacebookUrl;
+            txtFbName.Text = Brand.FacebookName;
+            chkFbReceipt.Checked = Db.Get("facebook_on_receipt", "1") == "1";
             txtRate.Text = Db.Get("rate", "151");
             txtCash.Text = Db.Get("opening_cash", "0");
             txtCapital.Text = Db.Get("opening_capital", "0");
@@ -191,6 +218,10 @@ namespace ShopManager
 
             Db.Set("shop_name", txtName.Text.Trim());
             Db.Set("shop_phone", txtPhone.Text.Trim());
+            Db.Set("phone_whatsapp", chkWhatsApp.Checked ? "1" : "0");
+            Db.Set("facebook_url", Brand.NormalizeUrl(txtFbUrl.Text));
+            Db.Set("facebook_name", txtFbName.Text.Trim());
+            Db.Set("facebook_on_receipt", chkFbReceipt.Checked ? "1" : "0");
             Db.Set("rate", newRate.ToString(inv));
             Db.Set("opening_cash", Db.Num(txtCash.Text).ToString(inv));
             Db.Set("opening_capital", Db.Num(txtCapital.Text).ToString(inv));

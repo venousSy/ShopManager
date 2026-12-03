@@ -23,6 +23,7 @@ namespace ShopManager
             public List<Total> Totals = new List<Total>();
             // سجل التعديلات: الطباعة على الورق تُسجَّل، إلا الطباعة التلقائية عند حفظ الفاتورة (Auto)
             public string AuditTbl, AuditParty = ""; public int AuditKey; public bool Auto;
+            public bool ForCustomer = true;   // فاتورة للزبون: باركود فيسبوك في أسفلها (لا في فواتير المشتريات)
 
             public void Audit(System.Drawing.Printing.PrintDocument doc)
             {
@@ -152,7 +153,7 @@ namespace ShopManager
             bool usd = Convert.ToString(head["Cur"]) == "USD";
             string sym = usd ? " $" : " ل.س";
             string fmt = "N2";
-            var m = new Model { Title = "فاتورة مشتريات", PriceHeader = "سعر الشراء" };
+            var m = new Model { Title = "فاتورة مشتريات", PriceHeader = "سعر الشراء", ForCustomer = false };
             m.RightLines.Add("رقم الفاتورة: " + head["Id"]);
             string sup = Convert.ToString(head["SName"]);
             m.AuditTbl = "Purchases"; m.AuditKey = purId; m.AuditParty = sup;
@@ -178,6 +179,8 @@ namespace ShopManager
         {
             string shop = Db.Get("shop_name");
             string phone = Db.Get("shop_phone");
+            bool fb = m.ForCustomer && Brand.ShowFacebook;
+            const float fbQr = 100;   // باركود فيسبوك بعرض إنش
             int idx = 0;
 
             var doc = new PrintDocument();
@@ -197,7 +200,7 @@ namespace ShopManager
                     float L = e.MarginBounds.Left, W = e.MarginBounds.Width, y = e.MarginBounds.Top, rh = 28;
 
                     g.DrawString(shop, fTitle, Brushes.Black, new RectangleF(L, y, W, 44), ctr); y += 44;
-                    if (phone != "") { g.DrawString(phone, fSmall, Brushes.Black, new RectangleF(L, y, W, 22), ctr); y += 22; }
+                    if (phone != "") y += Math.Max(22, Brand.PhoneLine(g, phone, fSmall, L, W, y + 2, true) + 4);
                     g.DrawString(m.Title, fBold, Brushes.Black, new RectangleF(L, y, W, 28), ctr); y += 30;
                     g.DrawLine(pen, L, y, L + W, y); y += 6;
 
@@ -216,7 +219,7 @@ namespace ShopManager
                     DrawRow(g, pen, L, W, y, rh, fr, new[] { "م", "الصنف", "الكمية", m.PriceHeader, "المجموع" }, fBold, ctr, rtl, true);
                     y += rh;
 
-                    double bottomLimit = e.MarginBounds.Bottom - 40 - rh * (m.Totals.Count + 1);
+                    double bottomLimit = e.MarginBounds.Bottom - 40 - rh * (m.Totals.Count + 1) - (fb ? fbQr + 20 : 0);
                     while (idx < m.Rows.Count && y < bottomLimit)
                     {
                         string[] row = m.Rows[idx];
@@ -236,6 +239,7 @@ namespace ShopManager
                     }
                     y += 20;
                     g.DrawString("شكراً لتعاملكم معنا", fBold, Brushes.Black, new RectangleF(L, y, W, 28), ctr);
+                    if (fb) Brand.FacebookBlock(g, L + W * 0.25f, W * 0.5f, y + 36, fbQr, fBold, fBold, fSmall, true);
                 }
             };
 
@@ -371,7 +375,7 @@ namespace ShopManager
 
                 // ---- الرأس ----
                 if (!string.IsNullOrWhiteSpace(shop)) y += text(shop, fShop, ctr, L, W);
-                if (!string.IsNullOrWhiteSpace(phone)) y += text(phone, fInfo, ctr, L, W);
+                if (!string.IsNullOrWhiteSpace(phone)) y += Brand.PhoneLine(g, phone, fInfo, L, W, y, draw, screen);
                 y += 4;
                 banner(m.Title, fBanner);
                 y += 4;
@@ -427,6 +431,11 @@ namespace ShopManager
                 // ---- التذييل ----
                 rule(solid, 4);
                 y += text("شكراً لتعاملكم معنا", fInfoB, ctr, L, W);
+                if (m.ForCustomer && Brand.ShowFacebook)
+                {
+                    y += 6;
+                    y += Brand.FacebookBlock(g, L, W, y, 90, fInfoB, fTotal, fSmall, draw, screen);   // باركود 0.9 إنش
+                }
                 return y + 30;   // فراغ قبل القصّ
             }
         }

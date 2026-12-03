@@ -111,7 +111,7 @@ namespace ShopManager
 
                 // ---- الرأس ----
                 if (!string.IsNullOrWhiteSpace(shop)) y += text(shop, fShop, ctr, L, W);
-                if (!string.IsNullOrWhiteSpace(phone)) y += text(phone, fDate, num, L, W);
+                if (!string.IsNullOrWhiteSpace(phone)) y += Brand.PhoneLine(g, phone, fDate, L, W, y, draw);
                 y += 4;
                 float bh = g.MeasureString("كشف حساب", fBanner, (int)W, ctr).Height + 6;
                 if (draw) g.FillRectangle(Brushes.Black, L, y, W, bh);
@@ -158,6 +158,11 @@ namespace ShopManager
                 string lbl = balance > 0.005 ? "المطلوب منه (ل.س)" : balance < -0.005 ? "رصيد له (ل.س)" : "الحساب مُصفّى";
                 y += text(lbl, fTotal, ctrRtl, L, W);   // RTL وإلا انعكست الأقواس
                 if (Math.Abs(balance) >= 0.005) y += text(Math.Abs(balance).ToString(Money.Format), fBig, num, L, W);
+                if (Brand.ShowFacebook)
+                {
+                    rule(solid, 4);
+                    y += Brand.FacebookBlock(g, L, W, y, 90, fHead, fTotal, fDate, draw);
+                }
                 return y + 30;   // فراغ قبل القصّ
             }
         }
