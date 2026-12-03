@@ -54,6 +54,7 @@ namespace ShopManager
             bar.Controls.Add(Btn(cust ? "تسجيل دفعة من الزبون" : "تسجيل دفعة للمورد", (a, b) => Pay()));
             bar.Controls.Add(Btn("كشف حساب", (a, b) => Statement()));
             if (cust) bar.Controls.Add(Btn("فواتير الدين", (a, b) => DebtInvoices()));
+            if (cust) bar.Controls.Add(Btn("دفعات الزبون", (a, b) => CustomerPayments()));
             bar.Controls.Add(UndoStack.MakeButton(DoUndo));
             if (Session.Can(Perm.Audit))
                 bar.Controls.Add(Btn("سجل التعديلات", (a, b) => { int aid; string an; if (Current(out aid, out an)) AuditLogForm.Open(this, table, aid, an); }));
@@ -233,7 +234,19 @@ namespace ShopManager
         {
             int id; string name;
             if (!Current(out id, out name)) return;
-            new StatementForm(type, id, name).Show();
+            var f = new StatementForm(type, id, name);
+            if (cust) f.FormClosed += (a, b) => { if (!IsDisposed) Reload(); };   // دفعة عُدّلت من الكشف: الأرصدة هنا تتحدّث
+            f.Show();
+        }
+
+        /// <summary>دفعات الزبون: عرض، وتعديل وحذف لمن يملك صلاحية تعديل الدفعات. الأرصدة تتحدّث عند إغلاقها.</summary>
+        void CustomerPayments()
+        {
+            int id; string name;
+            if (!Current(out id, out name)) return;
+            var f = new CustomerPaymentsForm(id, name);
+            f.FormClosed += (a, b) => { if (!IsDisposed) Reload(); };
+            f.Show();
         }
     }
 }

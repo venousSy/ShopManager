@@ -13,7 +13,8 @@ namespace ShopManager
     {
         public const string Admin = "admin", Sell = "sell", Discount = "discount", EditInvoices = "edit_invoices",
             SaleReturns = "sale_returns", Payments = "payments", Purchases = "purchases", PurchaseReturns = "purchase_returns",
-            Expenses = "expenses", Products = "products", Parties = "parties", Profits = "profits", Audit = "audit", Reports = "reports";
+            Expenses = "expenses", Products = "products", Parties = "parties", Profits = "profits", Audit = "audit", Reports = "reports",
+            EditPayments = "edit_payments";
 
         public static readonly KeyValuePair<string, string>[] All =
         {
@@ -23,6 +24,7 @@ namespace ShopManager
             new KeyValuePair<string, string>(EditInvoices, "تعديل وإلغاء الفواتير المحفوظة والتراجع عنها"),
             new KeyValuePair<string, string>(SaleReturns, "مرتجعات المبيعات"),
             new KeyValuePair<string, string>(Payments, "تسجيل دفعات الزبائن والموردين"),
+            new KeyValuePair<string, string>(EditPayments, "تعديل وحذف دفعات الزبائن المسجّلة (يغيّر الدين)"),
             new KeyValuePair<string, string>(Purchases, "فواتير المشتريات"),
             new KeyValuePair<string, string>(PurchaseReturns, "مرتجعات المشتريات"),
             new KeyValuePair<string, string>(Expenses, "المصاريف"),

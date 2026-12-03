@@ -466,6 +466,18 @@ namespace ShopManager
                 au.Click += (a, b) => AuditLogForm.Open(this, tbl, key, name);
                 menu.Items.Add(au);
             }
+            // دفعة: تعديل (المبلغ، الملاحظة، الزبون) أو حذف، لمن يملك الصلاحية. الدفعة المسجّلة مع فاتورة يرفضها PaymentEdit ويشرح السبب.
+            if (cur.StartsWith("P") && Session.Can(Perm.EditPayments))
+            {
+                long pid = long.Parse(cur.Substring(1), System.Globalization.CultureInfo.InvariantCulture);
+                menu.Items.Add(new ToolStripSeparator());
+                var ed = new ToolStripMenuItem("تعديل الدفعة…");
+                ed.Click += (a, b) => { if (PaymentEdit.Edit(this, pid)) Fill(cur); };
+                menu.Items.Add(ed);
+                var de = new ToolStripMenuItem("حذف الدفعة…");
+                de.Click += (a, b) => { if (PaymentEdit.Delete(this, pid)) Fill(null); };
+                menu.Items.Add(de);
+            }
             menu.Items.Add(new ToolStripSeparator());
             var wa = new ToolStripMenuItem("إرسال الكشف على واتساب");
             wa.Click += (a, b) => SendWhatsApp();
