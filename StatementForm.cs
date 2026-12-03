@@ -466,6 +466,21 @@ namespace ShopManager
                 au.Click += (a, b) => AuditLogForm.Open(this, tbl, key, name);
                 menu.Items.Add(au);
             }
+            // فاتورة بيع: عرض وطباعة للجميع، وفتحها للتعديل لمن يملك صلاحية تعديل الفواتير. الكشف يتحدّث عند إغلاق الفاتورة.
+            if (cust && cur.StartsWith("S"))
+            {
+                int sid = int.Parse(cur.Substring(1), System.Globalization.CultureInfo.InvariantCulture);
+                menu.Items.Add(new ToolStripSeparator());
+                var sv = new ToolStripMenuItem("عرض / طباعة الفاتورة " + sid);
+                sv.Click += (a, b) => InvoicePrinter.ShowSale(sid);
+                menu.Items.Add(sv);
+                if (Session.Can(Perm.EditInvoices))
+                {
+                    var se = new ToolStripMenuItem("تعديل الفاتورة " + sid + "…");
+                    se.Click += (a, b) => UI.ShowPage(new InvoiceForm(true, sid), () => { if (!IsDisposed) Fill(cur); });
+                    menu.Items.Add(se);
+                }
+            }
             // دفعة: تعديل (المبلغ، الملاحظة، الزبون) أو حذف، لمن يملك الصلاحية. الدفعة المسجّلة مع فاتورة يرفضها PaymentEdit ويشرح السبب.
             if (cur.StartsWith("P") && Session.Can(Perm.EditPayments))
             {

@@ -25,7 +25,11 @@ namespace ShopManager
             "TRIM(IFNULL(eu.Name,'') || ' ' || IFNULL(substr(s.EditedAt,1,16),'')) AS \"آخر تعديل\" " +
             "FROM Sales s LEFT JOIN Customers c ON c.Id=s.CustomerId LEFT JOIN Users u ON u.Id=s.UserId LEFT JOIN Users eu ON eu.Id=s.EditedBy " +
             "WHERE substr(s.Date,1,10) BETWEEN @p0 AND @p1 AND (CAST(s.Id AS TEXT) LIKE @p2 OR IFNULL(c.Name,'نقدي') LIKE @p2) " +
+            "AND (@p3=0 OR s.CustomerId=@p3) " +
             "ORDER BY s.Id DESC";
+
+        /// <summary>فواتير زبون واحد فقط (من صفحة الزبائن)؛ 0 = كل الفواتير.</summary>
+        readonly int customerId;
 
         const string PurchSql =
             "SELECT p.Id AS \"رقم\", substr(p.Date,1,16) AS \"التاريخ\", IFNULL(s.Name,'-') AS \"المورد\", IFNULL(p.InvoiceNo,'') AS \"رقم فاتورة المورد\", " +
@@ -35,9 +39,19 @@ namespace ShopManager
             "WHERE substr(p.Date,1,10) BETWEEN @p0 AND @p1 AND (CAST(p.Id AS TEXT) LIKE @p2 OR IFNULL(s.Name,'') LIKE @p2 OR IFNULL(p.InvoiceNo,'') LIKE @p2) " +
             "ORDER BY p.Id DESC";
 
-        public InvoicesLogForm(bool isSales)
+        /// <summary>فواتير بيع زبون واحد، من أول فاتورة له إلى اليوم. التعديل والإلغاء والمرتجع كما في السجل العام وبنفس الصلاحيات.</summary>
+        public InvoicesLogForm(int customerId, string customerName) : this(true, customerId)
+        {
+            Text = "فواتير الزبون: " + customerName;
+            txtSearch.PlaceholderText = "رقم الفاتورة";
+        }
+
+        public InvoicesLogForm(bool isSales) : this(isSales, 0) { }
+
+        InvoicesLogForm(bool isSales, int custId)
         {
             sales = isSales;
+            customerId = custId;
             UI.Rtl(this);
             KeyPreview = true;
             KeyDown += (a, b) => { if (b.Control && b.KeyCode == Keys.Z && !(ActiveControl is TextBox) && Session.Can(Perm.EditInvoices)) { b.Handled = true; DoUndo(); } };
@@ -56,6 +70,14 @@ namespace ShopManager
             dtTo.Margin = new Padding(4, 10, 4, 0);
             // المبيعات: من أول الشهر. المشتريات قليلة: آخر 3 أشهر (في أول أيام الشهر كان السجل يظهر فارغاً)
             dtFrom.Value = sales ? new DateTime(Clock.Today.Year, Clock.Today.Month, 1) : Clock.Today.AddMonths(-3);
+            if (customerId > 0)
+            {
+                // فواتير الزبون: كلها من أول فاتورة له
+                DateTime first;
+                string f = Convert.ToString(Db.Scalar("SELECT MIN(substr(Date,1,10)) FROM Sales WHERE CustomerId=@p0", customerId));
+                if (DateTime.TryParseExact(f, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out first) && first < dtFrom.Value)
+                    dtFrom.Value = first;
+            }
             dtTo.Value = Clock.Today;
             txtSearch.Width = 220;
             txtSearch.Margin = new Padding(4, 10, 4, 0);
@@ -109,7 +131,7 @@ namespace ShopManager
             string d1 = dtFrom.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             string d2 = dtTo.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             string q = "%" + txtSearch.Text.Trim().Replace("%", "") + "%";
-            tbl = Db.Query(sales ? SalesSql : PurchSql, d1, d2, q);
+            tbl = sales ? Db.Query(SalesSql, d1, d2, q, customerId) : Db.Query(PurchSql, d1, d2, q);
             grid.DataSource = tbl;
             string fmt = sales ? "N0" : "N2";
             foreach (var cn in new[] { "الرصيد السابق", "المجموع", "الخصم", "الصافي", "المدفوع", "المتبقي" })

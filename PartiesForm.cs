@@ -56,6 +56,7 @@ namespace ShopManager
             bar.Controls.Add(Btn(cust ? "تسجيل دفعة من الزبون" : "تسجيل دفعة للمورد", (a, b) => Pay()));
             bar.Controls.Add(Btn("كشف حساب", (a, b) => Statement()));
             if (cust) bar.Controls.Add(Btn("فواتير الدين", (a, b) => DebtInvoices()));
+            if (cust) bar.Controls.Add(Btn("فواتير الزبون", (a, b) => CustomerInvoices()));
             if (cust) bar.Controls.Add(Btn("دفعات الزبون", (a, b) => CustomerPayments()));
             if (cust) bar.Controls.Add(Btn("أرشفة / إرجاع", (a, b) => ToggleArchive()));
             bar.Controls.Add(UndoStack.MakeButton(DoUndo));
@@ -332,6 +333,16 @@ namespace ShopManager
             if (!Current(out id, out name)) return;
             var f = new StatementForm(type, id, name);
             if (cust) f.FormClosed += (a, b) => { if (!IsDisposed) Reload(); };   // دفعة عُدّلت من الكشف: الأرصدة هنا تتحدّث
+            f.Show();
+        }
+
+        /// <summary>كل فواتير البيع للزبون: تفاصيل وطباعة للجميع، وفتح للتعديل وإلغاء لمن يملك صلاحية تعديل الفواتير. الأرصدة تتحدّث عند إغلاقها.</summary>
+        void CustomerInvoices()
+        {
+            int id; string name;
+            if (!Current(out id, out name)) return;
+            var f = new InvoicesLogForm(id, name);
+            f.FormClosed += (a, b) => { if (!IsDisposed) Reload(); };
             f.Show();
         }
 
