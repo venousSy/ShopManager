@@ -584,6 +584,37 @@ namespace ShopManager
                 if (k.StartsWith("S") && items.TryGetValue(Convert.ToInt64(r[CNum]), out its)) row.Items = its;
                 rows.Add(row);
             }
+            // الحساب انصفّى بآخر حركة: كل الكشف مطوي في «مُصفّى سابق» فلا يبقى ما يُطبع. نطبع الدورة التي انصفّت للتو.
+            if (rows.Count == 0) rows = SettledCycleRows(items);
+            return rows;
+        }
+
+        /// <summary>
+        /// آخر دورة انصفّت: من أول حركة بعد التصفير الذي قبلها حتى آخر حركة (رصيدها صفر)، كل سطر وحده بأصناف فاتورته.
+        /// وصل للزبون بما صفّى. الفواتير النقدية تتبع خيار إظهارها كما في الشاشة.
+        /// </summary>
+        List<WhatsApp.StmtRow> SettledCycleRows(Dictionary<long, List<string[]>> items)
+        {
+            var rows = new List<WhatsApp.StmtRow>();
+            var vis = all.FindAll(l => !l.Cash || chkCash.Checked);
+            Func<int, bool> zero = i => Math.Abs(vis[i].RunSyp) < 0.005;
+            int end = vis.Count - 1;
+            if (end < 0 || !zero(end)) return rows;
+
+            // آخر حركة غيّرت الرصيد (قد تليها أسطر رصيدها صفر)، ثم نرجع منها إلى ما بعد التصفير السابق
+            int last = end;
+            while (last > 0 && zero(last - 1)) last--;
+            int start = last;
+            while (start > 0 && !zero(start - 1)) start--;
+
+            for (int i = start; i <= end; i++)
+            {
+                var l = vis[i];
+                var row = new WhatsApp.StmtRow { Date = l.Date, Text = l.Text, Debit = l.Debit, Credit = l.Credit, Balance = l.RunSyp };
+                List<string[]> its;
+                if (l.Key.StartsWith("S") && items.TryGetValue(l.Inv, out its)) row.Items = its;
+                rows.Add(row);
+            }
             return rows;
         }
     }
