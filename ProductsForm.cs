@@ -111,6 +111,8 @@ namespace ShopManager
                 var st = ExpiryUtil.Of(grid.Rows[e.RowIndex].Cells["ExpiryDate"].Value);
                 if (st == ExpiryUtil.State.Expired) e.CellStyle.BackColor = ExpiryUtil.ExpiredBack;
                 else if (st == ExpiryUtil.State.Soon) e.CellStyle.BackColor = ExpiryUtil.SoonBack;
+                // صنف عليه عرض الآن: خلية سعر البيع بلون العرض وتلميح بسعره ونهايته (قراءة فقط، سعر البيع نفسه لا يتغيّر)
+                if (cn == "SellPrice" || cn == "Name") MarkOffer(grid.Rows[e.RowIndex], e, cn == "SellPrice");
             };
 
             // الشريط يلتفّ لسطر ثانٍ إن لم تتّسع الأزرار (بدل أن يختفي آخرها خارج الشاشة)
@@ -622,6 +624,25 @@ namespace ShopManager
             if (what == null) { UI.Info(this, "لا يوجد ما يمكن التراجع عنه."); return; }
             grid.Refresh();
             ApplyFilter();
+        }
+
+        public static readonly Color OfferBack = Color.FromArgb(255, 246, 222);
+
+        /// <summary>تلوين/تلميح خلية صنف عليه عرض فعّال الآن. بلا عروض اليوم يعود فوراً (من الذاكرة، بلا قاعدة بيانات).</summary>
+        static void MarkOffer(DataGridViewRow row, DataGridViewCellFormattingEventArgs e, bool priceCell)
+        {
+            int id;
+            if (!int.TryParse(Convert.ToString(row.Cells["Id"].Value), out id)) return;
+            var hit = Offers.PriceFor(id);
+            var cell = row.Cells[e.ColumnIndex];
+            // تلميح "سعر مشترك" للتفريعات (يُضبط قبلنا في نفس الحدث) يبقى بعد سطر العرض
+            string group = cell.ToolTipText.StartsWith("سعر مشترك") ? "\n" + cell.ToolTipText : "";
+            if (hit == null) { if (cell.ToolTipText.StartsWith("عرض")) cell.ToolTipText = ""; return; }
+            cell.ToolTipText = "عرض الآن" + (hit.Title == "" ? "" : " \"" + hit.Title + "\"") + ": " + hit.Price.ToString(Money.Format) +
+                               " ل.س بدل " + Db.D(row.Cells["SellPrice"].Value).ToString(Money.Format) + " (" + hit.Until + ")." + group;
+            if (!priceCell) return;
+            e.CellStyle.BackColor = OfferBack;
+            e.CellStyle.ForeColor = Color.FromArgb(190, 30, 30);
         }
 
         void Reload()
