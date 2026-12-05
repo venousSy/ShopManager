@@ -116,7 +116,7 @@ namespace ShopManager
             new KeyValuePair<string, string>("الحذف والإلغاء فقط", "(a.Action='D' OR a.Op LIKE 'إلغاء%')"),
             new KeyValuePair<string, string>("الفواتير", "(a.Op LIKE '%فاتورة%' OR a.Tbl IN ('Sales','Purchases','SaleItems','PurchaseItems'))"),
             new KeyValuePair<string, string>("موافقات البائع", "a.Op LIKE 'موافقات%'"),
-            new KeyValuePair<string, string>("الأصناف والأسعار", "a.Tbl IN ('Products','ProductGroups','PackBarcodes','ProductAliases')"),
+            new KeyValuePair<string, string>("الأصناف والأسعار", "a.Tbl IN ('Products','ProductGroups','PackBarcodes','ProductAliases','Offers','OfferDays','OfferItems')"),
             new KeyValuePair<string, string>("الزبائن والدفعات", "a.Tbl IN ('Customers','Suppliers','Payments','CustomerLedger')"),
             new KeyValuePair<string, string>("الدخول والمستخدمون", "(a.Op IN ('دخول','تبديل المستخدم','رمز دخول خاطئ','خروج') OR a.Tbl='Users')"),
             new KeyValuePair<string, string>("الطباعة والإرسال", "(a.Op LIKE '%طباعة%' OR a.Op LIKE 'إرسال%' OR a.Op LIKE 'تصدير%')"),
@@ -391,6 +391,7 @@ namespace ShopManager
             { "SaleReturns", "مرتجع مبيعات" }, { "SaleReturnItems", "سطر مرتجع مبيعات" }, { "PurchaseReturns", "مرتجع مشتريات" }, { "PurchaseReturnItems", "سطر مرتجع مشتريات" },
             { "Payments", "دفعة" }, { "Expenses", "مصروف" }, { "CustomerLedger", "سطر من الدفتر القديم" }, { "PackBarcodes", "رابط علبة" },
             { "ProductAliases", "اسم عند المورد" }, { "Shifts", "وردية" }, { "Settings", "إعداد" }, { "App", "" },
+            { "Offers", "عرض" }, { "OfferDays", "يوم عرض" }, { "OfferItems", "صنف في عرض" },
         };
 
         static string TableAr(string t) { return TableNames.TryGetValue(t ?? "", out string s) ? s : t; }
@@ -412,6 +413,8 @@ namespace ShopManager
             { "CashExpected", "المتوقع بالصندوق" }, { "CashCounted", "المعدود بالصندوق" }, { "Seq", "الترتيب" }, { "Debit", "عليه" }, { "Credit", "له" },
             { "Source", "المصدر" }, { "Alias", "الاسم عند المورد" }, { "Pieces", "عدد القطع" }, { "PackCost", "سعر العلبة" }, { "PackBarcode", "باركود العلبة" },
             { "PackPieces", "قطع العلبة" }, { "V", "القيمة" },
+            { "Title", "اسم العرض" }, { "FromTime", "من الساعة" }, { "ToTime", "إلى الساعة" }, { "Stopped", "موقوف" }, { "CreatedAt", "أُنشئ" },
+            { "OfferId", "العرض" }, { "Day", "اليوم" }, { "OfferPrice", "سعر العرض" }, { "ListPrice", "السعر قبل العرض" },
         };
 
         static readonly HashSet<string> SkipCols = new HashSet<string> { "Id", "EditedBy", "EditedAt", "PinSalt", "Norm", "Marks" };

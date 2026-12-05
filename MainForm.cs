@@ -49,6 +49,7 @@ namespace ShopManager
             AddBtn(panel, "ربط الباركود", Color.FromArgb(60, 60, 140), Perm.Products, Keys.None, () => Open(new BarcodeLinkForm()));
             AddBtn(panel, "أصناف تنتظر الإدخال", Color.FromArgb(170, 100, 0), Perm.Products, Keys.None, () => Open(new PendingProductsForm()));
             AddBtn(panel, "الصلاحية", Color.FromArgb(190, 90, 20), null, Keys.None, () => Open(new ExpiryForm()));
+            AddBtn(panel, "العروض", Color.FromArgb(46, 140, 70), Perm.Offers, Keys.None, () => Open(new OffersForm()));
             AddBtn(panel, "أفضل الأصناف للفترة", Color.FromArgb(40, 120, 70), Perm.Profits, Keys.None, () => Open(new TopItemsForm()));
             AddBtn(panel, "التقارير والأرباح  (F6)", Color.FromArgb(0, 110, 110), Perm.Profits, Keys.F6, () => Open(new ReportsForm()));
             AddBtn(panel, "تقارير الأداء", Color.FromArgb(30, 110, 150), Perm.Reports, Keys.None, () => Open(new PerformanceForm()));
@@ -281,10 +282,13 @@ namespace ShopManager
             long expiring = 0, pending = 0;
             try { expiring = ExpiryUtil.CountAlerts(); } catch { }
             try { if (Session.Can(Perm.Products)) pending = PendingProducts.Count(); } catch { }
+            int offers = 0;
+            try { offers = Offers.ActiveNow(); } catch { }
             lblToday.Text = (Session.User != null ? "المستخدم: " + Session.User.Name + "   |   " : "") +
                             (overLimit > 0 ? "⚠ ديون فوق الحد: " + overLimit + "   |   " : "") +
                             (expiring > 0 ? "⚠ صلاحية: " + expiring + " صنف   |   " : "") +
-                            (pending > 0 ? "⚠ تنتظر الإدخال: " + pending + " صنف   |   " : "") +"اليوم:  مبيعات " + sales.ToString(Money.Format) + " ل.س   |   فواتير " + count +
+                            (pending > 0 ? "⚠ تنتظر الإدخال: " + pending + " صنف   |   " : "") +
+                            (offers > 0 ? "عروض فعّالة الآن: " + offers + "   |   " : "") +"اليوم:  مبيعات " + sales.ToString(Money.Format) + " ل.س   |   فواتير " + count +
                             (Session.Can(Perm.Profits) ? "   |   ربح تقريبي " + (sales - cogs).ToString(Money.Format) + " ل.س" : "") +
                             "   |   سعر الصرف " + Db.Rate.ToString("0.##", CultureInfo.InvariantCulture);
         }

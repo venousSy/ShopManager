@@ -678,6 +678,26 @@ namespace ShopManager
                  "ROUND(CostPrice*1.15*(CASE WHEN CostCurrency='USD' THEN IFNULL((SELECT CAST(V AS REAL) FROM Settings WHERE K='rate'),1) ELSE 1 END)/5.0)*5 ELSE 0 END " +
                  "WHERE IFNULL(Margin,-1)<0 AND IFNULL(SellPrice,0)<=0");
 
+            // العروض: أسعار مؤقتة لأصناف محددة في أيام مختارة (وساعات اختيارية). سعر الصنف الأصلي لا يتغيّر أبداً،
+            // والفاتورة تأخذ سعر العرض الفعّال لحظة إضافة السطر (Offers.cs).
+            Exec("CREATE TABLE IF NOT EXISTS Offers(Id INTEGER PRIMARY KEY AUTOINCREMENT, Title TEXT, FromTime TEXT, ToTime TEXT, Stopped INTEGER DEFAULT 0, UserId INTEGER, CreatedAt TEXT)");
+            Exec("CREATE TABLE IF NOT EXISTS OfferDays(Id INTEGER PRIMARY KEY AUTOINCREMENT, OfferId INTEGER NOT NULL, Day TEXT NOT NULL)");
+            Exec("CREATE UNIQUE INDEX IF NOT EXISTS ux_offerdays ON OfferDays(OfferId, Day)");
+            Exec("CREATE INDEX IF NOT EXISTS ix_offerdays_day ON OfferDays(Day)");
+            Exec("CREATE TABLE IF NOT EXISTS OfferItems(Id INTEGER PRIMARY KEY AUTOINCREMENT, OfferId INTEGER NOT NULL, ProductId INTEGER NOT NULL, OfferPrice REAL NOT NULL)");
+            Exec("CREATE UNIQUE INDEX IF NOT EXISTS ux_offeritems ON OfferItems(OfferId, ProductId)");
+            Exec("CREATE INDEX IF NOT EXISTS ix_offeritems_product ON OfferItems(ProductId)");
+            // سطر الفاتورة المباع بعرض: السعر العادي وقتها (يُطبع مشطوباً) ورقم العرض. السطر العادي: كلاهما فارغ.
+            bool hasListPrice = false;
+            foreach (DataRow r in Query("PRAGMA table_info(SaleItems)").Rows)
+                if (Convert.ToString(r["name"]) == "ListPrice") hasListPrice = true;
+            if (!hasListPrice)
+            {
+                Exec("ALTER TABLE SaleItems ADD COLUMN ListPrice REAL");
+                Exec("ALTER TABLE SaleItems ADD COLUMN OfferId INTEGER");
+            }
+            Exec("CREATE INDEX IF NOT EXISTS ix_saleitems_offer ON SaleItems(OfferId) WHERE OfferId IS NOT NULL");
+
             // اختصارات فاتورة البيع (رصيد، بذر، عرق بلدي بأحجامه): أول تشغيل فقط
             QuickKeys.Seed();
 

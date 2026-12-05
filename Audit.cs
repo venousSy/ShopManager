@@ -54,10 +54,13 @@ namespace ShopManager
             { "PackBarcodes", "(SELECT Name FROM Products WHERE Id={R}.ProductId)" },
             { "ProductAliases", "{R}.Alias" },
             { "Shifts", "{R}.Machine" },
+            { "Offers", "IFNULL(NULLIF({R}.Title,''),'عرض ' || {R}.Id)" },
+            { "OfferDays", "IFNULL((SELECT NULLIF(Title,'') FROM Offers WHERE Id={R}.OfferId),'عرض ' || {R}.OfferId) || ' ‎' || {R}.Day" },
+            { "OfferItems", "(SELECT Name FROM Products WHERE Id={R}.ProductId)" },
         };
 
         /// <summary>جداول يُضاف لها عمود "أضافه" (UserId). الفواتير والدفعات والمصاريف والورديات أُضيف لها سابقاً في Db.Init.</summary>
-        static readonly string[] CreatorTables = { "Products", "Customers", "Suppliers", "ProductGroups", "CustomerLedger", "PackBarcodes", "ProductAliases", "Users" };
+        static readonly string[] CreatorTables = { "Products", "Customers", "Suppliers", "ProductGroups", "CustomerLedger", "PackBarcodes", "ProductAliases", "Users", "Offers" };
 
         /// <summary>جداول لها "آخر تعديل: من ومتى" (EditedBy, EditedAt).</summary>
         static readonly string[] EditedTables = { "Products", "Customers", "Suppliers", "Sales", "Purchases", "Payments", "Expenses" };
