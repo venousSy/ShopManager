@@ -797,6 +797,15 @@ namespace ShopManager
             {
                 if (d.ShowDialog(this) != DialogResult.OK) { txtBarcode.Focus(); return link != null; }
                 if (d.IsSingleItem) return CreateNewProduct(barcode, "");
+                if (d.LinkedProductId > 0)
+                {
+                    DataTable t = Db.Query("SELECT * FROM Products WHERE Id=@p0", d.LinkedProductId);
+                    if (t.Rows.Count == 0) return false;
+                    Status("سُجّل الباركود " + barcode + " على الصنف \"" + t.Rows[0]["Name"] + "\". اكتب كميته وسعر شرائه.", false);
+                    AddProduct(t.Rows[0]);
+                    txtBarcode.Focus();
+                    return true;
+                }
                 AddPackLine(barcode, d.ProductId, d.Pieces, ToInvoiceCur(d.PackPrice, d.Currency), d.Boxes, true);
             }
             txtBarcode.Focus();

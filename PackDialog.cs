@@ -69,9 +69,12 @@ namespace ShopManager
         public double Boxes { get { return Db.Num(txtBoxes.Text); } }
         /// <summary>اختار المستخدم "هذا باركود قطعة مفردة": يكمل المتصل بإضافة صنف جديد كالسابق.</summary>
         public bool IsSingleItem { get; private set; }
+        /// <summary>اختار المستخدم صنفاً موجوداً بلا باركود وسُجّل الباركود عليه: يضيفه المتصل إلى الفاتورة كقطعة مفردة.</summary>
+        public int LinkedProductId { get; private set; }
 
         readonly string barcode;
         readonly bool askBoxes;
+        readonly bool isNew;
         readonly TextBox txtUnit = new TextBox();
         readonly Label lblUnit = new Label { AutoSize = false, Height = 46 };
         readonly TextBox txtPieces = new TextBox();
@@ -89,6 +92,7 @@ namespace ShopManager
         {
             this.barcode = barcode.Trim();
             this.askBoxes = askBoxes;
+            isNew = link == null;
             UI.Rtl(this);
             Text = link == null ? "باركود علبة / كرتونة جديد" : "علبة / كرتونة";
             Width = 640; Height = askBoxes ? 520 : 470;
@@ -146,6 +150,11 @@ namespace ShopManager
                 var single = new Button { Text = "هذا باركود قطعة مفردة (صنف جديد)", AutoSize = true, Height = 40 };
                 single.Click += (a, b) => { IsSingleItem = true; DialogResult = DialogResult.OK; };
                 buttons.Controls.Add(single);
+                var existing = new Button { Text = "صنف موجود بلا باركود: بحث بالاسم وربط (F3)", AutoSize = true, Height = 40 };
+                existing.Click += (a, b) => LinkToExisting();
+                buttons.Controls.Add(existing);
+                Height += 46;     // صف الأزرار يلتف إلى سطرين
+                buttons.Height = 100;
             }
             CancelButton = cancel;
 
@@ -182,6 +191,7 @@ namespace ShopManager
         /// <summary>Enter ينتقل للخانة التالية؛ في خانة الصنف يبحث عنه أولاً، وفي الخانة الأخيرة يُضيف.</summary>
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
+            if (keyData == Keys.F3 && ProductIdIsNewPack) { LinkToExisting(); return true; }
             if (keyData == Keys.Enter)
             {
                 if (ActiveControl == txtUnit) { if (ResolveUnit()) txtPieces.Focus(); return true; }
@@ -191,6 +201,45 @@ namespace ShopManager
                 return true;
             }
             return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        bool ProductIdIsNewPack { get { return isNew && askBoxes; } }
+
+        /// <summary>
+        /// الباركود الجديد لقطعة صنف موجود في القائمة بلا باركود: يُبحث عن الصنف بالاسم ويُسجَّل الباركود عليه
+        /// (باستبدال باركوده القديم بعد تأكيد)، فيُعرف عند المسح القادم ويُضاف إلى الفاتورة.
+        /// </summary>
+        void LinkToExisting()
+        {
+            string initial = txtUnit.Text.Trim();
+            if (initial == barcode) initial = "";
+            int pid;
+            using (var pk = new ProductPicker(initial))
+            {
+                pk.Text = "ربط الباركود " + barcode + " بصنف موجود";
+                if (pk.ShowDialog(this) != DialogResult.OK || pk.SelectedId <= 0) return;
+                pid = pk.SelectedId;
+            }
+            DataTable p = Db.Query("SELECT Name, IFNULL(Barcode,'') AS Barcode FROM Products WHERE Id=@p0", pid);
+            if (p.Rows.Count == 0) return;
+            string name = System.Convert.ToString(p.Rows[0]["Name"]), old = System.Convert.ToString(p.Rows[0]["Barcode"]).Trim();
+            object other = Db.Scalar("SELECT Name FROM Products WHERE Barcode=@p0 AND Id<>@p1 LIMIT 1", barcode, pid);
+            if (other != null && !(other is DBNull)) { UI.Warn(this, "الباركود " + barcode + " مسجّل على الصنف \"" + other + "\"."); return; }
+            string ask = old == "" || old == barcode
+                ? "تسجيل الباركود " + barcode + " على الصنف \"" + name + "\" وإضافته إلى الفاتورة؟"
+                : "للصنف \"" + name + "\" باركود آخر: " + old + "\nاستبداله بـ " + barcode + " وإضافته إلى الفاتورة؟";
+            if (!UI.Confirm(this, ask)) return;
+            if (old != barcode)
+            {
+                try
+                {
+                    using (Audit.Scope("ربط الباركود " + barcode + " بالصنف «" + name + "» من فاتورة المشتريات"))
+                        Db.Exec("UPDATE Products SET Barcode=@p0 WHERE Id=@p1", barcode, pid);
+                }
+                catch (Exception ex) { UI.Warn(this, "تعذّر حفظ الباركود: " + ex.Message); return; }
+            }
+            LinkedProductId = pid;
+            DialogResult = DialogResult.OK;
         }
 
         void SetProduct(int id)
