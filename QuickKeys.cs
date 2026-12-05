@@ -210,9 +210,11 @@ namespace ShopManager
                 if (p == null) continue;
                 n++;
                 double price = Db.D(p["SellPrice"]);
+                var offer = Offers.PriceFor(id);      // عرض فعّال: سعره هو ما سيُضاف للفاتورة
+                if (offer != null) price = offer.Price;
                 var b = new Button
                 {
-                    Text = n + "   " + p["Name"] + (price > 0 ? "   —   " + price.ToString(Money.Format) + " ل.س" : "") + (n == 1 ? "   (افتراضي)" : ""),
+                    Text = n + "   " + p["Name"] + (price > 0 ? "   —   " + price.ToString(Money.Format) + " ل.س" + (offer != null ? " (عرض)" : "") : "") + (n == 1 ? "   (افتراضي)" : ""),
                     Width = 380, Height = 52, Font = new Font("Segoe UI", 14, n == 1 ? FontStyle.Bold : FontStyle.Regular),
                     TextAlign = ContentAlignment.MiddleRight, Tag = id, Margin = new Padding(3, 3, 3, 5),
                     BackColor = n == 1 ? Color.FromArgb(220, 240, 255) : SystemColors.Control

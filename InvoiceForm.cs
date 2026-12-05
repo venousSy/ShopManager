@@ -20,6 +20,8 @@ namespace ShopManager
             // المشتريات: سطر علبة (Qty وPrice هنا بالقطعة؛ PackPrice سعر العلبة بعملة الفاتورة).
             // SellMode "m": نسبة ربح جديدة NewMargin (كسر)، "s": سعر مبيع ثابت NewSell للقطعة، "": تسعير الصنف كما هو
             public string Pack = "", SellMode = ""; public double Pieces = 1, PackPrice, NewMargin, NewSell;
+            // البيع بعرض: السعر العادي وقتها ورقم العرض (0 = سطر عادي)
+            public double ListPrice; public int OfferId;
         }
 
         // هدية للزبون: العمود المخفي Gift يحمل سعر البيع الأصلي (لإرجاعه عند إلغاء الهدية)، وفارغ للسطر العادي.
@@ -167,6 +169,11 @@ namespace ShopManager
             grid.Columns["Sell"].ToolTipText = "اكتب سعر مبيع ثابتاً للقطعة الواحدة، أو امسحه للرجوع لتسعير الصنف الحالي.";
             // آخر عمود دائماً (الإضافات بالترتيب لا تصله): باركود سطر الإدخال السريع
             grid.Columns.Add("Barcode", "Barcode"); grid.Columns["Barcode"].Visible = false;
+            // العروض (بعد Barcode، فالإضافات بالترتيب لا تصلها): السعر العادي وقت الإضافة (يُعرض مشطوباً)، رقم العرض، وسعر العرض نفسه
+            // (إن كُتب سعر آخر باليد يزول العرض عن السطر). فارغة للسطر العادي.
+            foreach (var hidden in new[] { "ListPrice", "OfferId", "OfferPrice" })
+            { grid.Columns.Add(hidden, hidden); grid.Columns[hidden].Visible = false; }
+            if (sale) grid.CellPainting += PaintOfferCell;
             grid.Columns["MarginPct"].DisplayIndex = grid.Columns["Prev"].DisplayIndex + 1;
             grid.Columns["Sell"].DisplayIndex = grid.Columns["MarginPct"].DisplayIndex + 1;
             grid.CellFormatting += (a, e) =>
@@ -202,6 +209,8 @@ namespace ShopManager
             grid.CellEndEdit += (a, b) =>
             {
                 txtBarcode.Focus();
+                // سعر كُتب باليد على سطر عرض: يزول العرض عنه (يُعامل كسعر يدوي عادي)
+                if (sale && b.RowIndex >= 0 && grid.Columns[b.ColumnIndex].Name == "Price") DropOfferIfEdited(grid.Rows[b.RowIndex]);
                 // سعر شراء كُتب باليد: نفس تنبيه السعر الثابت/الربح القليل
                 if (!sale && b.RowIndex >= 0 && grid.Columns[b.ColumnIndex].Name == "Price")
                 {
@@ -696,9 +705,20 @@ namespace ShopManager
             }
             double defPrice = sale ? Db.D(p["SellPrice"]) : PurchaseCost(p);
             double price = (cost >= 0) ? cost : defPrice;
+            // عرض فعّال الآن على الصنف: سعره بدل السعر العادي (من الذاكرة؛ إن لم يكن اليوم أي عرض فلا فحص أصلاً)
+            Offers.Hit offer = sale && cost < 0 ? Offers.PriceFor(id) : null;
+            if (offer != null) price = offer.Price;
             int idx = grid.Rows.Add(id, Convert.ToString(p["Name"]), qty.ToString("0.##", Inv), price.ToString("0.##", Inv), "",
                                     Db.D(p["Stock"]).ToString("0.##", Inv), sale ? "" : defPrice.ToString("0.##", Inv), "", "", sale ? CostSyp(p) : "");
             if (!sale) SetPricing(grid.Rows[idx], p);
+            if (offer != null)
+            {
+                var row = grid.Rows[idx];
+                row.Cells["ListPrice"].Value = defPrice.ToString("0.##", Inv);
+                row.Cells["OfferId"].Value = offer.OfferId.ToString(Inv);
+                row.Cells["OfferPrice"].Value = offer.Price.ToString("0.##", Inv);
+                Status("عرض: \"" + p["Name"] + "\" بـ " + Money.F(offer.Price) + " بدل " + Money.F(defPrice) + " (" + offer.Until + ").", false);
+            }
             ScrollTo(idx);
             Recalc();
             if (!sale && record) PriceAlert(grid.Rows[idx]);
@@ -960,6 +980,54 @@ namespace ShopManager
                 Status("أُضيف البند \"" + n + "\" إلى الفاتورة فقط (ليس في قائمة الأصناف).", false);
             }
             txtBarcode.Focus();
+        }
+
+        // ---------------- العروض ----------------
+        /// <summary>سطر بسعر عرض (والهدية لا تُعدّ: سعرها صفر أصلاً).</summary>
+        static bool IsOffer(DataGridViewRow r)
+        {
+            return !string.IsNullOrEmpty(Convert.ToString(r.Cells["OfferId"].Value)) && !IsGift(r);
+        }
+
+        static double ListPriceOf(DataGridViewRow r) { return Db.Num(Convert.ToString(r.Cells["ListPrice"].Value)); }
+
+        /// <summary>البائع كتب سعراً غير سعر العرض: يزول العرض عن السطر.</summary>
+        void DropOfferIfEdited(DataGridViewRow r)
+        {
+            if (!IsOffer(r)) return;
+            double p = Db.Num(Convert.ToString(r.Cells["Price"].Value)), op = Db.Num(Convert.ToString(r.Cells["OfferPrice"].Value));
+            if (Money.Zero(p - op)) return;
+            busy = true;
+            try { r.Cells["ListPrice"].Value = ""; r.Cells["OfferId"].Value = ""; r.Cells["OfferPrice"].Value = ""; }
+            finally { busy = false; }
+            Recalc();
+            Status("أُلغي العرض عن \"" + r.Cells["Name"].Value + "\": سعره الآن السعر المكتوب باليد.", false);
+        }
+
+        Font offerOldFont, offerNewFont;
+        static readonly Color OfferBack = Color.FromArgb(255, 246, 222);
+
+        /// <summary>خانة السعر والمجموع لسطر العرض: القديم صغير رمادي مشطوب في الأعلى، والجديد عريض تحته.</summary>
+        void PaintOfferCell(object sender, DataGridViewCellPaintingEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+            string cn = grid.Columns[e.ColumnIndex].Name;
+            if (cn != "Price" && cn != "Total") return;
+            var r = grid.Rows[e.RowIndex];
+            if (!IsOffer(r) || (cn == "Price" && grid.IsCurrentCellInEditMode && grid.CurrentCell == r.Cells["Price"])) return;
+            double q = Db.Num(Convert.ToString(r.Cells["Qty"].Value));
+            double listP = ListPriceOf(r), p = Db.Num(Convert.ToString(r.Cells["Price"].Value));
+            string oldText = Money.F(cn == "Price" ? listP : Money.R(listP * q));
+            string newText = Money.F(cn == "Price" ? p : Money.R(p * q));
+            offerOldFont ??= new Font("Segoe UI", 10, FontStyle.Strikeout);
+            offerNewFont ??= new Font(grid.Font, FontStyle.Bold);
+            e.PaintBackground(e.ClipBounds, (e.State & DataGridViewElementStates.Selected) != 0);
+            var b = e.CellBounds;
+            int h1 = offerOldFont.Height, h2 = offerNewFont.Height, top = b.Top + Math.Max(0, (b.Height - h1 - h2) / 2);
+            var fl = TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
+            TextRenderer.DrawText(e.Graphics, oldText, offerOldFont, new Rectangle(b.Left, top, b.Width, h1), Color.Gray, fl);
+            TextRenderer.DrawText(e.Graphics, newText, offerNewFont, new Rectangle(b.Left, top + h1, b.Width, h2), Color.FromArgb(190, 30, 30), fl);
+            e.Handled = true;
         }
 
         /// <summary>
@@ -1238,7 +1306,7 @@ namespace ShopManager
                 ? "SELECT si.ProductId, si.Name, si.Qty, si.UnitPrice AS Price, IFNULL(p.Stock,0) AS Stock, si.UnitCost AS Cost, " +
                   "CASE WHEN IFNULL(si.ProductId,0)=0 AND IFNULL(si.Barcode,'')<>'' THEN '" + KindPending + "' " +
                   "WHEN IFNULL(si.ProductId,0)=0 THEN '" + KindFree + "' WHEN IFNULL(p.OpenPrice,0)=1 THEN '" + KindOpen + "' ELSE '' END AS Kind, " +
-                  "IFNULL(si.Gift,0) AS Gift, IFNULL(p.SellPrice,0) AS SellNow, IFNULL(si.Barcode,'') AS Barcode " +
+                  "IFNULL(si.Gift,0) AS Gift, IFNULL(p.SellPrice,0) AS SellNow, IFNULL(si.Barcode,'') AS Barcode, IFNULL(si.ListPrice,0) AS ListPrice, IFNULL(si.OfferId,0) AS OfferId " +
                   "FROM SaleItems si LEFT JOIN Products p ON p.Id=si.ProductId WHERE si.SaleId=@p0 ORDER BY si.Id"
                 : "SELECT pi.ProductId, IFNULL(pr.Name,'(صنف محذوف)') AS Name, pi.Qty, pi.UnitCost AS Price, IFNULL(pr.Stock,0) AS Stock, 0 AS Cost, '' AS Kind, " +
                   "IFNULL(pi.PackBarcode,'') AS Pack, IFNULL(pi.PackPieces,0) AS Pieces, IFNULL(pr.Margin,-1) AS PMargin, IFNULL(pr.SellPrice,0) AS PSell " +
@@ -1283,6 +1351,13 @@ namespace ShopManager
                     {
                         grid.Rows[ri].Cells["Barcode"].Value = Convert.ToString(r["Barcode"]);
                         grid.Rows[ri].Cells["Cost"].Value = "0";
+                    }
+                    // سطر بيع بعرض: يبقى بسعره المحفوظ ومشطوبه، ولا يُعاد حساب العرض عند التعديل
+                    if (sale && Convert.ToInt32(r["OfferId"]) > 0 && Db.D(r["Gift"]) == 0)
+                    {
+                        grid.Rows[ri].Cells["ListPrice"].Value = Db.D(r["ListPrice"]).ToString("0.##", Inv);
+                        grid.Rows[ri].Cells["OfferId"].Value = Convert.ToInt32(r["OfferId"]).ToString(Inv);
+                        grid.Rows[ri].Cells["OfferPrice"].Value = price.ToString("0.##", Inv);
                     }
                 }
                 if (!sale)
@@ -1409,10 +1484,15 @@ namespace ShopManager
                     {
                         string kind = KindOf(r);
                         double st = Db.Num(Convert.ToString(r.Cells["Stock"].Value));
+                        bool offer = IsOffer(r);
                         r.DefaultCellStyle.BackColor = IsGift(r) ? Color.FromArgb(225, 248, 230)                 // هدية
                                                      : kind == KindFree ? Color.FromArgb(255, 250, 220)          // بند غير مسجّل
                                                      : kind == KindPending ? Color.FromArgb(255, 232, 200)       // إدخال سريع ينتظر إكمال الصنف
-                                                     : kind == "" && q > st ? Color.MistyRose : Color.White;
+                                                     : kind == "" && q > st ? Color.MistyRose
+                                                     : offer ? OfferBack : Color.White;                           // سعر عرض
+                        // سطر العرض أعلى قليلاً: السعر القديم المشطوب فوق الجديد
+                        int hgt = grid.RowTemplate.Height + (offer ? 14 : 0);
+                        if (r.Height != hgt) r.Height = hgt;
                         // سعر بيع أقل من سعر الشراء: الخانة بالأحمر
                         double cs = Db.Num(Convert.ToString(r.Cells["CostSyp"].Value).Replace(",", ""));
                         r.Cells["CostSyp"].Style.ForeColor = cs > 0 && p < cs && !IsGift(r) ? Color.Firebrick : Color.Empty;
@@ -1540,7 +1620,9 @@ namespace ShopManager
                                      Barcode = Convert.ToString(r.Cells["Barcode"].Value) ?? "",
                                      Prev = Db.Num(Convert.ToString(r.Cells["Prev"].Value)) / pcs, Cost = Db.Num(Convert.ToString(r.Cells["Cost"].Value)), Gift = gift,
                                      Pack = sale ? "" : PackOf(r), Pieces = pcs, PackPrice = p,
-                                     SellMode = mode, NewMargin = newMargin, NewSell = newSell });
+                                     SellMode = mode, NewMargin = newMargin, NewSell = newSell,
+                                     ListPrice = sale && IsOffer(r) ? Money.R(ListPriceOf(r)) : 0,
+                                     OfferId = sale && IsOffer(r) ? (int)Db.Num(Convert.ToString(r.Cells["OfferId"].Value)) : 0 });
             }
             if (lines.Count == 0) { UI.Warn(this, "الفاتورة فارغة."); return false; }
 
@@ -1720,8 +1802,9 @@ namespace ShopManager
                             }
                             if (l.Kind == "" && !l.Gift && cost > 0 && l.Price > 0 && l.Price < cost - 0.01)
                                 approvals.Add("بيع بأقل من الكلفة: " + l.Name + " بسعر " + Audit.M(l.Price) + " والكلفة " + Audit.M(cost));
-                            Db.ExecTx(c, tx, "INSERT INTO SaleItems(SaleId,ProductId,Name,Qty,UnitPrice,UnitCost,Gift,Barcode) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7)",
-                                saleId, l.Id, l.Name, l.Qty, l.Price, Money.Cost(cost), l.Gift ? 1 : 0, l.Kind == KindPending && l.Barcode != "" ? l.Barcode : null);
+                            Db.ExecTx(c, tx, "INSERT INTO SaleItems(SaleId,ProductId,Name,Qty,UnitPrice,UnitCost,Gift,Barcode,ListPrice,OfferId) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9)",
+                                saleId, l.Id, l.Name, l.Qty, l.Price, Money.Cost(cost), l.Gift ? 1 : 0, l.Kind == KindPending && l.Barcode != "" ? l.Barcode : null,
+                                l.OfferId > 0 ? (object)l.ListPrice : null, l.OfferId > 0 ? (object)l.OfferId : null);
                             Db.ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)-@p0 WHERE Id=@p1", l.Qty, l.Id);
                         }
                         if (editId > 0 && editExtraPayId > 0)
