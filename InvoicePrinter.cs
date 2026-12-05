@@ -62,7 +62,9 @@ namespace ShopManager
                 "FROM Sales s LEFT JOIN Customers c ON c.Id=s.CustomerId LEFT JOIN Users u ON u.Id=s.UserId WHERE s.Id=@p0", saleId);
             if (h.Rows.Count == 0) return;
             DataRow head = h.Rows[0];
-            DataTable items = Db.Query("SELECT Name, Qty, UnitPrice, IFNULL(Gift,0) AS Gift FROM SaleItems WHERE SaleId=@p0 ORDER BY Id", saleId);
+            DataTable items = Db.Query("SELECT Name, Qty, UnitPrice, IFNULL(Gift,0) AS Gift, IFNULL(ListPrice,0) AS ListPrice, IFNULL(OfferId,0) AS OfferId " +
+                                       "FROM SaleItems WHERE SaleId=@p0 ORDER BY Id", saleId);
+            double saved = 0;   // «وفّرت بالعروض»: مجموع (السعر قبل العرض − سعر العرض) × الكمية
 
             var m = new Model { Title = "فاتورة مبيع", PriceHeader = "السعر" };
             string cust = Convert.ToString(head["CName"]);
@@ -86,10 +88,20 @@ namespace ShopManager
                     m.Rows.Add(new[] { name, q.ToString("0.##"), "هدية", "هدية" });
                     continue;
                 }
+                double list = Db.D(r["ListPrice"]);
+                if (Db.D(r["OfferId"]) > 0 && list > p)
+                {
+                    // سطر عرض: الخانتان 4 و5 = السعر والمجموع قبل العرض (يُرسمان مشطوبين فوق الجديدين)
+                    saved += (list - p) * q;
+                    m.Rows.Add(new[] { name, q.ToString("0.##"), p.ToString(Money.Format), (q * p).ToString(Money.Format),
+                                       list.ToString(Money.Format), (q * list).ToString(Money.Format) });
+                    continue;
+                }
                 m.Rows.Add(new[] { name, q.ToString("0.##"), p.ToString(Money.Format), (q * p).ToString(Money.Format) });
             }
             m.Totals.Add(new Total { Label = "المجموع", Value = Db.D(head["Total"]).ToString(Money.Format) });
             if (Db.D(head["Discount"]) > 0) m.Totals.Add(new Total { Label = "الخصم", Value = Db.D(head["Discount"]).ToString(Money.Format) });
+            if (saved > 0.0001) m.Totals.Add(new Total { Label = "وفّرت بالعروض", Value = saved.ToString(Money.Format) });
             m.Totals.Add(new Total { Label = "الصافي", Value = Db.D(head["Net"]).ToString(Money.Format) + " ل.س", Bold = true, Big = true });
             m.Totals.Add(new Total { Label = "المدفوع", Value = Db.D(head["Paid"]).ToString(Money.Format) });
             if (Db.D(head["Remaining"]) > 0) m.Totals.Add(new Total { Label = "المتبقي (دين)", Value = Db.D(head["Remaining"]).ToString(Money.Format), Bold = true });
@@ -177,6 +189,41 @@ namespace ShopManager
 
         static void Print(Model m)
         {
+            var doc = A4Doc(m);
+            m.Audit(doc);
+            using (var dlg = new PrintPreviewDialog())
+            {
+                dlg.Document = doc;
+                dlg.WindowState = FormWindowState.Maximized;
+                dlg.ShowDialog();
+            }
+        }
+
+        /// <summary>للفحص: يرسم الصفحة الأولى من فاتورة بيع A4 في صورة PNG (بلا طابعة ولا تسجيل طباعة).</summary>
+        public static void SaveA4Png(int saleId, string file)
+        {
+            Model m = SaleModel(saleId);
+            if (m == null) return;
+            var doc = A4Doc(m);
+            // الطابعة الافتراضية قد تكون طابعة الإيصالات (ورق ضيق): الصورة دائماً على ورق A4
+            doc.DefaultPageSettings.PaperSize = new PaperSize("A4", 827, 1169);
+            doc.DefaultPageSettings.Margins = new Margins(100, 100, 100, 100);
+            var pc = new PreviewPrintController();
+            doc.PrintController = pc;
+            doc.Print();
+            var pages = pc.GetPreviewPageInfo();
+            using (Image img = pages[0].Image)
+            using (var bmp = new Bitmap(1240, 1754))
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.White);
+                g.DrawImage(img, new Rectangle(0, 0, bmp.Width, bmp.Height));
+                bmp.Save(file, System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+
+        static PrintDocument A4Doc(Model m)
+        {
             string shop = Db.Get("shop_name");
             string phone = Db.Get("shop_phone");
             bool fb = m.ForCustomer && Brand.ShowFacebook;
@@ -184,7 +231,6 @@ namespace ShopManager
             int idx = 0;
 
             var doc = new PrintDocument();
-            m.Audit(doc);
             doc.BeginPrint += (a, b) => { idx = 0; };
             doc.PrintPage += (a, e) =>
             {
@@ -193,6 +239,7 @@ namespace ShopManager
                 using (var fBold = new Font("Arial", 11, FontStyle.Bold))
                 using (var fNorm = new Font("Arial", 11))
                 using (var fSmall = new Font("Arial", 10))
+                using (var fOld = new Font("Arial", 9, FontStyle.Strikeout))
                 using (var rtl = new StringFormat { FormatFlags = StringFormatFlags.DirectionRightToLeft, Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter })
                 using (var ctr = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                 using (var pen = new Pen(Color.FromArgb(120, 120, 120)))
@@ -223,8 +270,21 @@ namespace ShopManager
                     while (idx < m.Rows.Count && y < bottomLimit)
                     {
                         string[] row = m.Rows[idx];
-                        DrawRow(g, pen, L, W, y, rh, fr, new[] { (idx + 1).ToString(), row[0], row[1], row[2], row[3] }, fNorm, ctr, rtl, false);
-                        y += rh;
+                        bool off = row.Length >= 6;   // سطر عرض: أطول ليتسع للسعر القديم المشطوب فوق الجديد
+                        float h = off ? rh + 16 : rh;
+                        DrawRow(g, pen, L, W, y, h, fr, new[] { (idx + 1).ToString(), row[0], row[1], off ? "" : row[2], off ? "" : row[3] }, fNorm, ctr, rtl, false);
+                        if (off)
+                        {
+                            float xc = L + W - W * (fr[0] + fr[1] + fr[2]);
+                            for (int c = 0; c < 2; c++)
+                            {
+                                float cw = W * fr[3 + c];
+                                g.DrawString(row[4 + c], fOld, Brushes.DimGray, new RectangleF(xc - cw, y + 1, cw, 18), ctr);
+                                g.DrawString(row[2 + c], fBold, Brushes.Black, new RectangleF(xc - cw, y + 17, cw, h - 18), ctr);
+                                xc -= cw;
+                            }
+                        }
+                        y += h;
                         idx++;
                     }
                     if (idx < m.Rows.Count) { e.HasMorePages = true; return; }
@@ -242,13 +302,7 @@ namespace ShopManager
                     if (fb) Brand.FacebookBlock(g, L + W * 0.25f, W * 0.5f, y + 36, fbQr, fBold, fBold, fSmall, true);
                 }
             };
-
-            using (var dlg = new PrintPreviewDialog())
-            {
-                dlg.Document = doc;
-                dlg.WindowState = FormWindowState.Maximized;
-                dlg.ShowDialog();
-            }
+            return doc;
         }
 
         // الوحدات هنا 1/100 إنش (وحدة الطباعة الافتراضية). ورق 80mm = 315، والمنطقة القابلة للطباعة عادةً 72mm ≈ 283.
@@ -338,6 +392,7 @@ namespace ShopManager
             using (var fHead = new Font(F, 9, FontStyle.Bold))
             using (var fItem = new Font(F, 9, FontStyle.Bold))
             using (var fSmall = new Font(F, 8))
+            using (var fOld = new Font(F, 8, FontStyle.Strikeout))   // السعر قبل العرض، مشطوب
             using (var fTotal = new Font(F, 10, FontStyle.Bold))
             using (var fNet = new Font(F, 13, FontStyle.Bold))
             using (var ctr = new StringFormat { Alignment = StringAlignment.Center })
@@ -401,10 +456,25 @@ namespace ShopManager
                 {
                     string[] r = m.Rows[i];               // الصنف، الكمية، السعر، المجموع
                     double q; if (double.TryParse(r[1], out q)) qtySum += q;
-                    float h1 = text(r[0], fItem, right, xName, cName - 2);
-                    float h2 = text(r[2], fItem, num, xPrice, cPrice);
-                    text(r[1], fItem, num, xQty, cQty);
-                    text(r[3], fItem, num, xTot, cTot);
+                    float h1 = text(r[0], fItem, right, xName, cName - 2), h2;
+                    if (r.Length >= 6)
+                    {
+                        // سطر عرض: السعر والمجموع القديمان مشطوبان صغيران، والجديدان تحتهما
+                        float top = y;
+                        float ho = text(r[4], fOld, num, xPrice, cPrice);
+                        text(r[5], fOld, num, xTot, cTot);
+                        y += ho;
+                        h2 = ho + text(r[2], fItem, num, xPrice, cPrice);
+                        text(r[1], fItem, num, xQty, cQty);
+                        text(r[3], fItem, num, xTot, cTot);
+                        y = top;
+                    }
+                    else
+                    {
+                        h2 = text(r[2], fItem, num, xPrice, cPrice);
+                        text(r[1], fItem, num, xQty, cQty);
+                        text(r[3], fItem, num, xTot, cTot);
+                    }
                     y += Math.Max(h1, h2) + 1;
                     if (i < m.Rows.Count - 1) rule(thin, 1.5f);
                 }
