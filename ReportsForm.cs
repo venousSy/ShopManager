@@ -34,6 +34,9 @@ namespace ShopManager
             bar.Controls.Add(UI.Lbl("من:")); bar.Controls.Add(dtFrom);
             bar.Controls.Add(UI.Lbl("إلى:")); bar.Controls.Add(dtTo);
             bar.Controls.Add(btn);
+            var btnSnap = new Button { Text = "لقطة الاستلام (رأس المال عند بدء الشراكة)", AutoSize = true, Margin = new Padding(24, 8, 4, 0), BackColor = Color.FromArgb(250, 236, 205) };
+            btnSnap.Click += (a, b) => UI.ShowPage(new TakeoverForm(), ReloadAll);
+            bar.Controls.Add(btnSnap);
 
             Controls.Add(grid);
             Controls.Add(bar);
@@ -62,39 +65,17 @@ namespace ShopManager
             Stocktake.PeriodDiffs(d1, d2, out double countShort, out double countSurplus, out double countNegFix);
             double netProfit = gross - expenses - countShort + countSurplus;
 
-            // ---- رأس المال (حتى الآن) ----
-            double stockValue = Db.D(Db.Scalar("SELECT IFNULL(SUM(Stock*CostPrice*CASE WHEN CostCurrency='USD' THEN @p0 ELSE 1 END),0) FROM Products WHERE Stock>0", rate));
-            long stockItems = Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM Products WHERE Stock>0"));
-            double salesPaid = Db.D(Db.Scalar("SELECT IFNULL(SUM(Paid),0) FROM Sales"));
-            double salesRem = Db.D(Db.Scalar("SELECT IFNULL(SUM(Remaining),0) FROM Sales"));
-            double payC = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE PartyType='C'"));
-            double purPaid = Db.D(Db.Scalar("SELECT IFNULL(SUM(PaidSYP),0) FROM Purchases"));
-            double payS = Db.D(Db.Scalar("SELECT IFNULL(SUM(CASE WHEN IFNULL(Currency,'SYP')='USD' THEN Amount*IFNULL(Rate,1) ELSE Amount END),0) FROM Payments WHERE PartyType='S'"));
-            double supUsd = Db.D(Db.Scalar("SELECT IFNULL(SUM(Remaining),0) FROM Purchases WHERE IFNULL(Currency,'SYP')='USD'"))
-                          - Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE PartyType='S' AND IFNULL(Currency,'SYP')='USD'"));
-            double supSyp = Db.D(Db.Scalar("SELECT IFNULL(SUM(Remaining),0) FROM Purchases WHERE IFNULL(Currency,'SYP')='SYP'"))
-                          - Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE PartyType='S' AND IFNULL(Currency,'SYP')='SYP'"));
-            double expAll = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Expenses"));
+            // ---- رأس المال (حتى الآن): الحساب في Capital.cs ----
+            var cf = Capital.Now();
+            DataRow snap = Capital.ActiveTakeover();
             double openCash = Db.Num(Db.Get("opening_cash", "0"));
             double openCapSet = Db.Num(Db.Get("opening_capital", "0"));
             double openStock = Db.Num(Db.Get("opening_stock_value", "0"));
             string openStockDate = Db.Get("opening_stock_date", "");
             string openStockItems = Db.Get("opening_stock_items", "");
-
-            double retDebtC = Db.D(Db.Scalar("SELECT IFNULL(SUM(DebtReduction),0) FROM SaleReturns"));
-            double retCashC = Db.D(Db.Scalar("SELECT IFNULL(SUM(RefundCash),0) FROM SaleReturns"));
-            double retCashS = Db.D(Db.Scalar("SELECT IFNULL(SUM(CASE WHEN IFNULL(Currency,'SYP')='USD' THEN RefundCash*IFNULL(Rate,1) ELSE RefundCash END),0) FROM PurchaseReturns"));
-            double retDebtUsd = Db.D(Db.Scalar("SELECT IFNULL(SUM(DebtReduction),0) FROM PurchaseReturns WHERE IFNULL(Currency,'SYP')='USD'"));
-            double retDebtSyp = Db.D(Db.Scalar("SELECT IFNULL(SUM(DebtReduction),0) FROM PurchaseReturns WHERE IFNULL(Currency,'SYP')='SYP'"));
-            supUsd -= retDebtUsd;
-            supSyp -= retDebtSyp;
-            double cash = openCash + salesPaid + payC - purPaid - payS - expAll - retCashC + retCashS;
             // الديون المستوردة = الأرصدة الافتتاحية + صافي الدفتر القديم (أسطر الشيت)
             double openingDebts = Db.D(Db.Scalar("SELECT IFNULL((SELECT SUM(OpeningBalance) FROM Customers),0) + IFNULL((SELECT SUM(IFNULL(Debit,0) - IFNULL(Credit,0)) FROM CustomerLedger),0)"));
-            double custDebt = salesRem - payC - retDebtC + openingDebts;
-            double supDebt = supUsd * rate + supSyp;
-            double capital = stockValue + cash + custDebt - supDebt;
-            double openCap = openCapSet > 0 ? openCapSet : openCash + openStock + openingDebts;
+            double openCap = snap != null ? Db.D(snap["Capital"]) : openCapSet > 0 ? openCapSet : openCash + openStock + openingDebts;
 
             var t = new DataTable();
             t.Columns.Add("البند");
@@ -112,28 +93,42 @@ namespace ShopManager
             t.Rows.Add("صافي الربح", Fmt(netProfit) + " ل.س");
             t.Rows.Add("هامش صافي الربح", revenue > 0 ? (netProfit / revenue * 100).ToString("0.#") + " %" : "-");
 
-            t.Rows.Add("المخزون الافتتاحي (عند بدء العمل)", "");
-            if (openStock > 0)
-                t.Rows.Add("قيمة المخزون الافتتاحي" + (openStockDate != "" ? " (معتمد بتاريخ " + openStockDate + (openStockItems != "" ? "، " + openStockItems + " صنف" : "") + ")" : ""), Fmt(openStock) + " ل.س");
+            if (snap != null)
+            {
+                string at = Convert.ToString(snap["At"]);
+                t.Rows.Add("لقطة الاستلام (بداية الشراكة): " + at.Substring(0, 16), "");
+                t.Rows.Add("رأس المال عند الاستلام", Fmt(Db.D(snap["Capital"])) + " ل.س");
+                t.Rows.Add("بالدولار (سعر الصرف يومها " + Db.D(snap["Rate"]).ToString("0.##", CultureInfo.InvariantCulture) + ")", Db.D(snap["CapitalUsd"]).ToString("#,0.##", CultureInfo.InvariantCulture) + " $");
+            }
             else
-                t.Rows.Add("قيمة المخزون الافتتاحي", "غير معتمد بعد: من شاشة الأصناف اضغط (اعتماد المخزون كمخزون افتتاحي) بعد إدخال الجرد");
-            t.Rows.Add("النقد الافتتاحي في الصندوق", Fmt(openCash) + " ل.س");
-            if (openingDebts != 0) t.Rows.Add("ديون الزبائن المستوردة من الدفتر القديم", Fmt(openingDebts) + " ل.س");
-            t.Rows.Add("رأس المال المبدئي" + (openCapSet > 0 ? " (من الإعدادات)" : " (محسوب: النقد الافتتاحي + المخزون الافتتاحي + الديون المستوردة)"), Fmt(openCap) + " ل.س");
+            {
+                t.Rows.Add("المخزون الافتتاحي (عند بدء العمل)", "");
+                if (openStock > 0)
+                    t.Rows.Add("قيمة المخزون الافتتاحي" + (openStockDate != "" ? " (معتمد بتاريخ " + openStockDate + (openStockItems != "" ? "، " + openStockItems + " صنف" : "") + ")" : ""), Fmt(openStock) + " ل.س");
+                else
+                    t.Rows.Add("قيمة المخزون الافتتاحي", "غير معتمد بعد: اعمل جرداً افتتاحياً ثم (لقطة الاستلام) من الزر أعلاه");
+                t.Rows.Add("النقد الافتتاحي في الصندوق", Fmt(openCash) + " ل.س");
+                if (openingDebts != 0) t.Rows.Add("ديون الزبائن المستوردة من الدفتر القديم", Fmt(openingDebts) + " ل.س");
+                t.Rows.Add("رأس المال المبدئي" + (openCapSet > 0 ? " (من الإعدادات)" : " (محسوب: النقد الافتتاحي + المخزون الافتتاحي + الديون المستوردة)"), Fmt(openCap) + " ل.س");
+            }
 
             t.Rows.Add("رأس المال (حتى الآن)", "");
-            t.Rows.Add("قيمة المخزون الحالي بسعر الشراء (" + stockItems + " صنف)", Fmt(stockValue) + " ل.س");
-            t.Rows.Add("النقد في الصندوق (محسوب)", Fmt(cash) + " ل.س");
-            t.Rows.Add("ديون الزبائن (لنا)", Fmt(custDebt) + " ل.س");
-            double frozenDebt = 0;
-            foreach (DataRow fr in Db.Query(Sql.CustomerBalances(1, "Name")).Rows) { double bv = Db.D(fr["الرصيد (ل.س)"]); if (bv > 0) frozenDebt += bv; }
-            t.Rows.Add("   منها ديون مجمّدة (مضى عليها أكثر من " + Db.FreezeDays + " يوماً بلا حركة)", Fmt(frozenDebt) + " ل.س");
-            t.Rows.Add("ديون الموردين بالدولار (علينا)", supUsd.ToString("N2") + " $");
-            t.Rows.Add("ديون الموردين بالليرة (علينا)", Fmt(supSyp) + " ل.س");
-            t.Rows.Add("ديون الموردين (المعادل بالليرة بسعر الصرف الحالي)", Fmt(supDebt) + " ل.س");
-            t.Rows.Add("رأس المال الحالي", Fmt(capital) + " ل.س");
-            t.Rows.Add("النمو (الحالي − المبدئي)", Fmt(capital - openCap) + " ل.س");
-            t.Rows.Add("رأس المال الحالي = المخزون + النقد + ديون الزبائن − ديون الموردين (الدولار بسعر الصرف الحالي). النقد يُحسب من الرصيد الافتتاحي والحركات المسجّلة فقط. المخزون بسعر الشراء الأخير.", "");
+            t.Rows.Add("قيمة المخزون الحالي بسعر الشراء (" + cf.StockItems + " صنف)", Fmt(cf.StockValue) + " ل.س");
+            if (cf.NegativeItems > 0) t.Rows.Add("   ⚠ أصناف مخزونها سالب (لا تُحسب، صحّحها بالجرد)", cf.NegativeItems.ToString());
+            if (cf.NoCostInStock > 0) t.Rows.Add("   ⚠ أصناف في المخزون بلا سعر شراء (قيمتها 0)", cf.NoCostInStock.ToString());
+            if (cf.Uncounted > 0) t.Rows.Add("بضاعة غير مجرودة (تقدير لقطة الاستلام، حتى أول جرد كامل)", Fmt(cf.Uncounted) + " ل.س");
+            t.Rows.Add("النقد في الصندوق (محسوب" + (snap != null ? " من نقد الاستلام" : "") + ")", Fmt(cf.Cash) + " ل.س");
+            t.Rows.Add("ديون الزبائن (لنا)", Fmt(cf.CustDebt) + " ل.س");
+            t.Rows.Add("   منها ديون مجمّدة (مضى عليها أكثر من " + Db.FreezeDays + " يوماً بلا حركة)", Fmt(cf.FrozenDebt) + " ل.س");
+            t.Rows.Add("ديون الموردين بالدولار (علينا)", cf.SupUsd.ToString("N2") + " $");
+            t.Rows.Add("ديون الموردين بالليرة (علينا)", Fmt(cf.SupSyp) + " ل.س");
+            t.Rows.Add("ديون الموردين (المعادل بالليرة بسعر الصرف الحالي)", Fmt(cf.SupDebt) + " ل.س");
+            t.Rows.Add("رأس المال الحالي", Fmt(cf.Capital) + " ل.س");
+            t.Rows.Add("رأس المال الحالي بالدولار (سعر الصرف " + cf.Rate.ToString("0.##", CultureInfo.InvariantCulture) + ")", cf.CapitalUsd.ToString("#,0.##", CultureInfo.InvariantCulture) + " $");
+            t.Rows.Add(snap != null ? "النمو منذ الاستلام" : "النمو (الحالي − المبدئي)", Fmt(cf.Capital - openCap) + " ل.س" +
+                       (snap != null ? "   |   " + (cf.CapitalUsd - Db.D(snap["CapitalUsd"])).ToString("+#,0.##;-#,0.##;0", CultureInfo.InvariantCulture) + " $" : ""));
+            t.Rows.Add("رأس المال الحالي = المخزون + النقد + ديون الزبائن − ديون الموردين (الدولار بسعر الصرف الحالي). النقد يُحسب من " +
+                       (snap != null ? "النقد المعدود عند الاستلام" : "الرصيد الافتتاحي") + " والحركات المسجّلة بعده فقط. المخزون بسعر الشراء الأخير.", "");
             grid.DataSource = t;
             UI.Col(grid, 0).FillWeight = 70;
             UI.Col(grid, 1).FillWeight = 30;

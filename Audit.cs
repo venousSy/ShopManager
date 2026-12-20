@@ -59,6 +59,7 @@ namespace ShopManager
             { "OfferItems", "(SELECT Name FROM Products WHERE Id={R}.ProductId)" },
             // أسطر الجرد لا تُراقب (تتغيّر مع كل مسح)؛ الجلسة تُراقب، وتثبيتها سطر جماعي واحد على المخزون
             { "StockCounts", "IFNULL(NULLIF({R}.Title,''),'جرد ' || {R}.Id)" },
+            { "CapitalSnapshots", "'لقطة رأس المال ' || {R}.Id" },
         };
 
         /// <summary>جداول يُضاف لها عمود "أضافه" (UserId). الفواتير والدفعات والمصاريف والورديات أُضيف لها سابقاً في Db.Init.</summary>

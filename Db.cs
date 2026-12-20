@@ -707,6 +707,18 @@ namespace ShopManager
             Exec("CREATE UNIQUE INDEX IF NOT EXISTS ux_countlines ON StockCountLines(CountId, ProductId)");
             Exec("CREATE INDEX IF NOT EXISTS ix_countlines_product ON StockCountLines(ProductId)");
 
+            // لقطات رأس المال (Capital.cs): لقطة الاستلام = نقطة صفر الشراكة. لا تُعدَّل ولا تُحذف؛ تُلغى فقط (Void + السبب).
+            Exec("CREATE TABLE IF NOT EXISTS CapitalSnapshots(Id INTEGER PRIMARY KEY AUTOINCREMENT, Kind TEXT NOT NULL, At TEXT NOT NULL, Rate REAL, " +
+                 "StockValue REAL, StockItems INTEGER, NoCostInStock INTEGER, NegativeItems INTEGER, Uncounted REAL, Cash REAL, CashSyp REAL, CashUsd REAL, " +
+                 "CustDebt REAL, SupUsd REAL, SupSyp REAL, SupDebt REAL, Capital REAL, CapitalUsd REAL, CountId INTEGER, Note TEXT, UserId INTEGER, " +
+                 "Void INTEGER DEFAULT 0, VoidReason TEXT, VoidAt TEXT, VoidBy INTEGER)");
+            Exec("CREATE TRIGGER IF NOT EXISTS tr_capsnap_nodelete BEFORE DELETE ON CapitalSnapshots BEGIN SELECT RAISE(ABORT,'لقطة رأس المال لا تُحذف'); END");
+            Exec("CREATE TRIGGER IF NOT EXISTS tr_capsnap_noupdate BEFORE UPDATE ON CapitalSnapshots WHEN IFNULL(OLD.Void,0)=1 " +
+                 "OR NEW.Kind IS NOT OLD.Kind OR NEW.At IS NOT OLD.At OR NEW.Rate IS NOT OLD.Rate OR NEW.StockValue IS NOT OLD.StockValue " +
+                 "OR NEW.Uncounted IS NOT OLD.Uncounted OR NEW.Cash IS NOT OLD.Cash OR NEW.CustDebt IS NOT OLD.CustDebt OR NEW.SupDebt IS NOT OLD.SupDebt " +
+                 "OR NEW.Capital IS NOT OLD.Capital OR NEW.CapitalUsd IS NOT OLD.CapitalUsd OR NEW.UserId IS NOT OLD.UserId " +
+                 "BEGIN SELECT RAISE(ABORT,'لقطة رأس المال لا تُعدَّل (يمكن إلغاؤها فقط)'); END");
+
             // اختصارات فاتورة البيع (رصيد، بذر، عرق بلدي بأحجامه): أول تشغيل فقط
             QuickKeys.Seed();
 
