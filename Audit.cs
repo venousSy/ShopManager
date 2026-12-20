@@ -30,7 +30,7 @@ namespace ShopManager
         /// أعمدة قد تتغيّر جماعياً (إعادة التسعير بعد تغيير سعر الصرف...). أثناء Bulk لا يُسجَّل تغيّرها صفاً صفاً
         /// ولا تغيّر "آخر تعديل"، بل يُكتب سطر واحد مختصر للعملية كلها.
         /// </summary>
-        static readonly HashSet<string> BulkCols = new HashSet<string> { "Products.SellPrice" };
+        static readonly HashSet<string> BulkCols = new HashSet<string> { "Products.SellPrice", "SaleItems.UnitCost", "SaleReturnItems.UnitCost" };
 
         /// <summary>الجداول المراقبة، وتعبير اسم مقروء لكل صف ({R} = OLD أو NEW) ليبقى السجل مفهوماً حتى لو حُذف الأصل أو غُيّر اسمه.</summary>
         static readonly Dictionary<string, string> Tables = new Dictionary<string, string>
