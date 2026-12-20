@@ -30,7 +30,7 @@ namespace ShopManager
         /// أعمدة قد تتغيّر جماعياً (إعادة التسعير بعد تغيير سعر الصرف...). أثناء Bulk لا يُسجَّل تغيّرها صفاً صفاً
         /// ولا تغيّر "آخر تعديل"، بل يُكتب سطر واحد مختصر للعملية كلها.
         /// </summary>
-        static readonly HashSet<string> BulkCols = new HashSet<string> { "Products.SellPrice", "SaleItems.UnitCost", "SaleReturnItems.UnitCost" };
+        static readonly HashSet<string> BulkCols = new HashSet<string> { "Products.SellPrice", "SaleItems.UnitCost", "SaleReturnItems.UnitCost", "Products.Stock" };
 
         /// <summary>الجداول المراقبة، وتعبير اسم مقروء لكل صف ({R} = OLD أو NEW) ليبقى السجل مفهوماً حتى لو حُذف الأصل أو غُيّر اسمه.</summary>
         static readonly Dictionary<string, string> Tables = new Dictionary<string, string>
@@ -57,6 +57,8 @@ namespace ShopManager
             { "Offers", "IFNULL(NULLIF({R}.Title,''),'عرض ' || {R}.Id)" },
             { "OfferDays", "IFNULL((SELECT NULLIF(Title,'') FROM Offers WHERE Id={R}.OfferId),'عرض ' || {R}.OfferId) || ' ‎' || {R}.Day" },
             { "OfferItems", "(SELECT Name FROM Products WHERE Id={R}.ProductId)" },
+            // أسطر الجرد لا تُراقب (تتغيّر مع كل مسح)؛ الجلسة تُراقب، وتثبيتها سطر جماعي واحد على المخزون
+            { "StockCounts", "IFNULL(NULLIF({R}.Title,''),'جرد ' || {R}.Id)" },
         };
 
         /// <summary>جداول يُضاف لها عمود "أضافه" (UserId). الفواتير والدفعات والمصاريف والورديات أُضيف لها سابقاً في Db.Init.</summary>

@@ -58,7 +58,9 @@ namespace ShopManager
             revenue -= retTotal;
             cogs -= retCost;
             double gross = revenue - cogs;
-            double netProfit = gross - expenses;
+            // فروق الجرد المثبّت في الفترة (الافتتاحي وتصحيح الأرصدة السالبة لا تدخل في الربح)
+            Stocktake.PeriodDiffs(d1, d2, out double countShort, out double countSurplus, out double countNegFix);
+            double netProfit = gross - expenses - countShort + countSurplus;
 
             // ---- رأس المال (حتى الآن) ----
             double stockValue = Db.D(Db.Scalar("SELECT IFNULL(SUM(Stock*CostPrice*CASE WHEN CostCurrency='USD' THEN @p0 ELSE 1 END),0) FROM Products WHERE Stock>0", rate));
@@ -104,6 +106,9 @@ namespace ShopManager
             t.Rows.Add("تكلفة البضاعة المباعة", Fmt(cogs) + " ل.س");
             t.Rows.Add("مجمل الربح", Fmt(gross) + " ل.س");
             t.Rows.Add("المصاريف", Fmt(expenses) + " ل.س");
+            if (countShort != 0) t.Rows.Add("نقص الجرد (بسعر الشراء)", Fmt(countShort) + " ل.س");
+            if (countSurplus != 0) t.Rows.Add("زيادة الجرد (بسعر الشراء)", Fmt(countSurplus) + " ل.س");
+            if (countNegFix != 0) t.Rows.Add("تصحيح أرصدة سالبة بالجرد (مشتريات لم تُسجَّل، لا يدخل في الربح)", Fmt(countNegFix) + " ل.س");
             t.Rows.Add("صافي الربح", Fmt(netProfit) + " ل.س");
             t.Rows.Add("هامش صافي الربح", revenue > 0 ? (netProfit / revenue * 100).ToString("0.#") + " %" : "-");
 

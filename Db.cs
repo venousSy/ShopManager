@@ -698,6 +698,15 @@ namespace ShopManager
             }
             Exec("CREATE INDEX IF NOT EXISTS ix_saleitems_offer ON SaleItems(OfferId) WHERE OfferId IS NOT NULL");
 
+            // الجرد (Stocktake.cs): جلسة جرد وأسطرها. BookQty = مخزون البرنامج لحظة عدّ الصنف، فالبيع لا يتوقف أثناء الجرد:
+            // عند التثبيت Stock += Counted - BookQty (ما بيع بعد العدّ يبقى منقوصاً). Applied = الفرق الذي طُبّق فعلاً.
+            Exec("CREATE TABLE IF NOT EXISTS StockCounts(Id INTEGER PRIMARY KEY AUTOINCREMENT, Kind TEXT NOT NULL, Title TEXT, StartedAt TEXT, ClosedAt TEXT, " +
+                 "Status TEXT NOT NULL DEFAULT 'open', UserId INTEGER, ClosedBy INTEGER, Items INTEGER, Shortage REAL, Surplus REAL, NegFix REAL, Note TEXT)");
+            Exec("CREATE TABLE IF NOT EXISTS StockCountLines(Id INTEGER PRIMARY KEY AUTOINCREMENT, CountId INTEGER NOT NULL, ProductId INTEGER NOT NULL, Name TEXT, " +
+                 "BookQty REAL, Counted REAL, UnitCost REAL, Applied REAL, EnteredAt TEXT, UserId INTEGER)");
+            Exec("CREATE UNIQUE INDEX IF NOT EXISTS ux_countlines ON StockCountLines(CountId, ProductId)");
+            Exec("CREATE INDEX IF NOT EXISTS ix_countlines_product ON StockCountLines(ProductId)");
+
             // اختصارات فاتورة البيع (رصيد، بذر، عرق بلدي بأحجامه): أول تشغيل فقط
             QuickKeys.Seed();
 

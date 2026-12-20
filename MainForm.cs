@@ -50,6 +50,7 @@ namespace ShopManager
             AddBtn(panel, "أصناف تنتظر الإدخال", Color.FromArgb(170, 100, 0), Perm.Products, Keys.None, () => Open(new PendingProductsForm()));
             AddBtn(panel, "الصلاحية", Color.FromArgb(190, 90, 20), null, Keys.None, () => Open(new ExpiryForm()));
             AddBtn(panel, "العروض", Color.FromArgb(46, 140, 70), Perm.Offers, Keys.None, () => Open(new OffersForm()));
+            AddBtn(panel, "الجرد", Color.FromArgb(90, 110, 40), Perm.Stocktake, Keys.None, () => Open(new StocktakeForm()));
             AddBtn(panel, "أصناف بلا سعر شراء", Color.FromArgb(140, 70, 20), Perm.Profits, Keys.None, () => Open(new NoCostForm()));
             AddBtn(panel, "أفضل الأصناف للفترة", Color.FromArgb(40, 120, 70), Perm.Profits, Keys.None, () => Open(new TopItemsForm()));
             AddBtn(panel, "التقارير والأرباح  (F6)", Color.FromArgb(0, 110, 110), Perm.Profits, Keys.F6, () => Open(new ReportsForm()));
@@ -285,10 +286,15 @@ namespace ShopManager
             try { if (Session.Can(Perm.Products)) pending = PendingProducts.Count(); } catch { }
             int offers = 0;
             try { offers = Offers.ActiveNow(); } catch { }
+            long negative = 0; string countAlert = "";
+            try { if (Session.Can(Perm.Products) || Session.Can(Perm.Stocktake)) negative = Stocktake.NegativeStock(); } catch { }
+            try { if (Session.Can(Perm.Stocktake)) countAlert = Stocktake.FullCountAlert(); } catch { }
             lblToday.Text = (Session.User != null ? "المستخدم: " + Session.User.Name + "   |   " : "") +
                             (overLimit > 0 ? "⚠ ديون فوق الحد: " + overLimit + "   |   " : "") +
                             (expiring > 0 ? "⚠ صلاحية: " + expiring + " صنف   |   " : "") +
                             (pending > 0 ? "⚠ تنتظر الإدخال: " + pending + " صنف   |   " : "") +
+                            (negative > 0 ? "⚠ مخزون سالب: " + negative + " صنف   |   " : "") +
+                            (countAlert != "" ? "⚠ " + countAlert + "   |   " : "") +
                             (offers > 0 ? "عروض فعّالة الآن: " + offers + "   |   " : "") +"اليوم:  مبيعات " + sales.ToString(Money.Format) + " ل.س   |   فواتير " + count +
                             (Session.Can(Perm.Profits) ? "   |   ربح تقريبي " + (sales - cogs).ToString(Money.Format) + " ل.س" : "") +
                             "   |   سعر الصرف " + Db.Rate.ToString("0.##", CultureInfo.InvariantCulture);
