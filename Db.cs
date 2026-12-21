@@ -719,6 +719,15 @@ namespace ShopManager
                  "OR NEW.Capital IS NOT OLD.Capital OR NEW.CapitalUsd IS NOT OLD.CapitalUsd OR NEW.UserId IS NOT OLD.UserId " +
                  "BEGIN SELECT RAISE(ABORT,'لقطة رأس المال لا تُعدَّل (يمكن إلغاؤها فقط)'); END");
 
+            // الشركاء (Partners.cs): رأس المال بالدولار لصاحبه، والأرباح بالنسب. كل الأرصدة بالدولار.
+            // Kind: capital_in إيداع رأس مال، withdraw سحب أرباح، share حصة ربح شهر مقفل، loss_share نصيب خسارة، loss_cover تغطية خسارة.
+            // Cash=1: الحركة دخلت/خرجت من الصندوق فعلاً (تؤثر على النقد المحسوب والوردية). SnapshotId: رأس مال لقطة الاستلام.
+            Exec("CREATE TABLE IF NOT EXISTS Partners(Id INTEGER PRIMARY KEY AUTOINCREMENT, Name TEXT NOT NULL UNIQUE, ProfitPct REAL NOT NULL DEFAULT 50, " +
+                 "OwnsCapital INTEGER NOT NULL DEFAULT 0, LinkedUserId INTEGER, Active INTEGER NOT NULL DEFAULT 1, Note TEXT)");
+            Exec("CREATE TABLE IF NOT EXISTS PartnerMoves(Id INTEGER PRIMARY KEY AUTOINCREMENT, Date TEXT NOT NULL, PartnerId INTEGER NOT NULL, Kind TEXT NOT NULL, " +
+                 "AmountUsd REAL NOT NULL, Amount REAL, Currency TEXT, Rate REAL, Cash INTEGER NOT NULL DEFAULT 0, SnapshotId INTEGER, ClosingId INTEGER, Note TEXT, UserId INTEGER)");
+            Exec("CREATE INDEX IF NOT EXISTS ix_partnermoves_partner ON PartnerMoves(PartnerId, Date)");
+
             // اختصارات فاتورة البيع (رصيد، بذر، عرق بلدي بأحجامه): أول تشغيل فقط
             QuickKeys.Seed();
 

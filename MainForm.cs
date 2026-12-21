@@ -50,6 +50,7 @@ namespace ShopManager
             AddBtn(panel, "أصناف تنتظر الإدخال", Color.FromArgb(170, 100, 0), Perm.Products, Keys.None, () => Open(new PendingProductsForm()));
             AddBtn(panel, "الصلاحية", Color.FromArgb(190, 90, 20), null, Keys.None, () => Open(new ExpiryForm()));
             AddBtn(panel, "العروض", Color.FromArgb(46, 140, 70), Perm.Offers, Keys.None, () => Open(new OffersForm()));
+            AddBtn(panel, "الشركاء", Color.FromArgb(30, 90, 70), Perm.Partners, Keys.None, () => Open(new PartnersForm()));
             AddBtn(panel, "الجرد", Color.FromArgb(90, 110, 40), Perm.Stocktake, Keys.None, () => Open(new StocktakeForm()));
             AddBtn(panel, "أصناف بلا سعر شراء", Color.FromArgb(140, 70, 20), Perm.Profits, Keys.None, () => Open(new NoCostForm()));
             AddBtn(panel, "أفضل الأصناف للفترة", Color.FromArgb(40, 120, 70), Perm.Profits, Keys.None, () => Open(new TopItemsForm()));

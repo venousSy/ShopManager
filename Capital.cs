@@ -96,7 +96,9 @@ namespace ShopManager
             double exp = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Expenses WHERE " + wDay, p));
             double retC = Db.D(Db.Scalar("SELECT IFNULL(SUM(RefundCash),0) FROM SaleReturns WHERE " + w, p));
             double retS = Db.D(Db.Scalar("SELECT IFNULL(SUM(CASE WHEN IFNULL(Currency,'SYP')='USD' THEN RefundCash*IFNULL(Rate,1) ELSE RefundCash END),0) FROM PurchaseReturns WHERE " + w, p));
-            return salesPaid + payC - purPaid - payS - exp - retC + retS;
+            // إيداعات الشركاء النقدية وسحوباتهم من الصندوق
+            double partners = Partners.CashAfter(from);
+            return salesPaid + payC - purPaid - payS - exp - retC + retS + partners;
         }
 
         // ---------------- لقطة الاستلام ----------------
@@ -132,15 +134,20 @@ namespace ShopManager
                         at, f.Rate, Money.R(f.StockValue), f.StockItems, f.NoCostInStock, f.NegativeItems, Money.R(uncounted), cash, Money.R(cashSyp), cashUsd,
                         Money.R(f.CustDebt), Math.Round(f.SupUsd, 2), Money.R(f.SupSyp), Money.R(f.SupDebt), capital, Math.Round(capital / f.Rate, 2),
                         countId == 0 ? (object)null : countId, note ?? "", Session.User?.Id);
-            return Convert.ToInt32(Db.Scalar("SELECT MAX(Id) FROM CapitalSnapshots"));
+            int id = Convert.ToInt32(Db.Scalar("SELECT MAX(Id) FROM CapitalSnapshots"));
+            Partners.SyncTakeover();     // رأس مال الاستلام يُسجَّل لصاحب رأس المال (إن أُضيف الشركاء)
+            return id;
         }
 
         /// <summary>إلغاء لقطة خاطئة (تبقى في السجل ملغاة مع السبب) لاعتماد غيرها.</summary>
         public static void VoidTakeover(int id, string reason)
         {
             using (Audit.Scope("إلغاء لقطة الاستلام رقم " + id))
+            {
                 Db.Exec("UPDATE CapitalSnapshots SET Void=1, VoidReason=@p1, VoidAt=@p2, VoidBy=@p3 WHERE Id=@p0 AND IFNULL(Void,0)=0",
                         id, reason ?? "", Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv), Session.User?.Id);
+                Partners.DropTakeover(id);
+            }
         }
     }
 

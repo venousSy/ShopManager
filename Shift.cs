@@ -33,7 +33,7 @@ namespace ShopManager
     /// <summary>الوردية: تقرير ما جرى منذ بدايتها (بأرقام الحركات لا بالوقت، فلا تختلط ورديتان في اليوم نفسه) وإغلاقها.</summary>
     public static class Shift
     {
-        static readonly string[] Tables = { "Sales", "Payments", "Expenses", "SaleReturns", "Purchases", "PurchaseReturns" };
+        static readonly string[] Tables = { "Sales", "Payments", "Expenses", "SaleReturns", "Purchases", "PurchaseReturns", "PartnerMoves" };
 
         static Handover.LocalState State(SyncConfig cfg) { return cfg.Handover().LoadState(); }
 
@@ -63,8 +63,8 @@ namespace ShopManager
         {
             public string Start;
             public long Invoices;
-            public double NetSales, SalesPaid, CustomerPayments, SupplierPayments, PurchasesPaid, Expenses, SaleRefunds, PurchaseRefunds;
-            public double ExpectedCash { get { return SalesPaid + CustomerPayments - SupplierPayments - PurchasesPaid - Expenses - SaleRefunds + PurchaseRefunds; } }
+            public double NetSales, SalesPaid, CustomerPayments, SupplierPayments, PurchasesPaid, Expenses, SaleRefunds, PurchaseRefunds, PartnerCash;
+            public double ExpectedCash { get { return SalesPaid + CustomerPayments - SupplierPayments - PurchasesPaid - Expenses - SaleRefunds + PurchaseRefunds + PartnerCash; } }
         }
 
         public static Report Build(SyncConfig cfg)
@@ -84,6 +84,10 @@ namespace ShopManager
                 Expenses = sum("SELECT IFNULL(SUM(Amount),0) FROM Expenses WHERE Id>@p0", "Expenses"),
                 SaleRefunds = sum("SELECT IFNULL(SUM(RefundCash),0) FROM SaleReturns WHERE Id>@p0", "SaleReturns"),
                 PurchaseRefunds = sum("SELECT IFNULL(SUM(CASE WHEN IFNULL(Currency,'SYP')='USD' THEN RefundCash*IFNULL(Rate,1) ELSE RefundCash END),0) FROM PurchaseReturns WHERE Id>@p0", "PurchaseReturns"),
+                // إيداع/سحب الشركاء من الصندوق. وردية بدأت قبل وجود الجدول (لا علامة له): بالوقت منذ بدايتها
+                PartnerCash = s.Marks != null && s.Marks.ContainsKey("PartnerMoves")
+                    ? sum("SELECT IFNULL(SUM((" + Partners.CashSign + ")*" + Partners.SypExpr + "),0) FROM PartnerMoves WHERE Cash=1 AND Id>@p0", "PartnerMoves")
+                    : Db.D(Db.Scalar("SELECT IFNULL(SUM((" + Partners.CashSign + ")*" + Partners.SypExpr + "),0) FROM PartnerMoves WHERE Cash=1 AND Date>=@p0", s.ShiftStart ?? "")),
             };
         }
 
@@ -263,14 +267,14 @@ namespace ShopManager
             {
                 UI.Rtl(f);
                 f.Text = cfg.Enabled ? "إغلاق الوردية وتسليم" : "إغلاق الوردية";
-                f.Width = 560; f.Height = 560;
+                f.Width = 560; f.Height = 585;
                 f.FormBorderStyle = FormBorderStyle.FixedDialog;
                 f.StartPosition = FormStartPosition.CenterParent;
                 f.MinimizeBox = false; f.MaximizeBox = false;
                 Func<double, string> n = Money.F;
                 var lbl = new Label
                 {
-                    Dock = DockStyle.Top, Height = 330, Padding = new Padding(16),
+                    Dock = DockStyle.Top, Height = 355, Padding = new Padding(16),
                     Text = "الجهاز: " + cfg.Machine + (Session.User != null ? "   |   المستخدم: " + Session.User.Name : "") + "\nبداية الوردية: " + r.Start + "\n\n" +
                            "فواتير البيع: " + r.Invoices + "   |   صافي المبيعات: " + n(r.NetSales) + " ل.س\n\n" +
                            "+ المقبوض من المبيعات: " + n(r.SalesPaid) + "\n" +
@@ -279,7 +283,8 @@ namespace ShopManager
                            "− المدفوع في فواتير المشتريات: " + n(r.PurchasesPaid) + "\n" +
                            "− المصاريف: " + n(r.Expenses) + "\n" +
                            "− المردود نقداً للزبائن: " + n(r.SaleRefunds) + "\n" +
-                           "+ المسترد نقداً من الموردين: " + n(r.PurchaseRefunds) + "\n\n" +
+                           "+ المسترد نقداً من الموردين: " + n(r.PurchaseRefunds) + "\n" +
+                           (r.PartnerCash != 0 ? (r.PartnerCash > 0 ? "+ " : "− ") + "إيداع/سحب الشركاء: " + n(Math.Abs(r.PartnerCash)) + "\n" : "") + "\n" +
                            "= التغيّر المتوقع في الصندوق خلال الوردية: " + n(r.ExpectedCash) + " ل.س"
                 };
                 var row = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 56, Padding = new Padding(12, 8, 12, 0) };
