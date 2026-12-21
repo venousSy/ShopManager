@@ -24,7 +24,12 @@ namespace ShopManager
     public static class Audit
     {
         public const string KUser = "session_user", KMachine = "session_machine", KScreen = "audit_screen",
-            KOp = "audit_op", KOpId = "audit_opid", KAutoStock = "audit_auto_stock", KBulk = "audit_bulk";
+            KOp = "audit_op", KOpId = "audit_opid", KAutoStock = "audit_auto_stock", KBulk = "audit_bulk",
+            KDocLines = "audit_doc_lines", KArchiving = "audit_archiving";
+
+        /// <summary>أسطر الفواتير: عند تعديل الفاتورة تُحذف وتُكتب من جديد، والفرق المقروء يُكتب بسطر «تعديل فاتورة» (DiffLines)،
+        /// فلا يُنسخ كل سطر محذوف في السجل (انظر DeleteDocLines). حذف الفاتورة كلها (الإلغاء) يبقى مسجّلاً سطراً سطراً.</summary>
+        static readonly HashSet<string> DocLineTables = new HashSet<string> { "SaleItems", "PurchaseItems" };
 
         /// <summary>
         /// أعمدة قد تتغيّر جماعياً (إعادة التسعير بعد تغيير سعر الصرف...). أثناء Bulk لا يُسجَّل تغيّرها صفاً صفاً
@@ -102,7 +107,10 @@ namespace ShopManager
             Db.Exec("CREATE INDEX IF NOT EXISTS ix_audit_user ON AuditLog(UserId)");
             Db.Exec("CREATE INDEX IF NOT EXISTS ix_audit_op ON AuditLog(OpId)");
             Db.Exec("CREATE TRIGGER IF NOT EXISTS tr_auditlog_noupdate BEFORE UPDATE ON AuditLog BEGIN SELECT RAISE(ABORT,'سجل التعديلات لا يمكن تعديله'); END");
-            Db.Exec("CREATE TRIGGER IF NOT EXISTS tr_auditlog_nodelete BEFORE DELETE ON AuditLog BEGIN SELECT RAISE(ABORT,'سجل التعديلات لا يمكن حذفه'); END");
+            // الحذف ممنوع إلا للأرشفة (AuditArchive): تنقل الأسطر القديمة لملف أرشيف وتتحقق منه ثم تحذفها بعلامة audit_archiving في نفس المعاملة
+            Db.Exec("DROP TRIGGER IF EXISTS tr_auditlog_nodelete");
+            Db.Exec("CREATE TRIGGER IF NOT EXISTS tr_auditlog_nodelete2 BEFORE DELETE ON AuditLog WHEN NOT EXISTS (SELECT 1 FROM Settings WHERE K='" + KArchiving + "') " +
+                    "BEGIN SELECT RAISE(ABORT,'سجل التعديلات لا يمكن حذفه'); END");
 
             foreach (var t in CreatorTables)
             {
@@ -182,7 +190,8 @@ namespace ShopManager
 
             // الحذف: الصف كاملاً
             var all = cols.Select(col => "'" + col + "'," + (mask.Contains(col) ? "CASE WHEN OLD.\"" + col + "\" IS NULL THEN NULL ELSE '***' END" : "OLD.\"" + col + "\""));
-            yield return "CREATE TRIGGER tr_audit_d_" + t + " AFTER DELETE ON " + t + " BEGIN " +
+            string docWhen = DocLineTables.Contains(t) ? " WHEN NOT EXISTS (SELECT 1 FROM Settings WHERE K='" + KDocLines + "' AND V='" + t + "')" : "";
+            yield return "CREATE TRIGGER tr_audit_d_" + t + " AFTER DELETE ON " + t + docWhen + " BEGIN " +
                          Ctx(t, "OLD.\"" + key + "\"", Lbl("OLD"), "D", "json_object(" + string.Join(",", all) + ")") + " END";
 
             // آخر تعديل: من ومتى
@@ -250,7 +259,7 @@ namespace ShopManager
         {
             try
             {
-                Db.Exec("DELETE FROM Settings WHERE K IN ('" + KUser + "','" + KScreen + "','" + KOp + "','" + KOpId + "','" + KAutoStock + "','" + KBulk + "')");
+                Db.Exec("DELETE FROM Settings WHERE K IN ('" + KUser + "','" + KScreen + "','" + KOp + "','" + KOpId + "','" + KAutoStock + "','" + KBulk + "','" + KDocLines + "','" + KArchiving + "')");
                 Put(KMachine, string.IsNullOrWhiteSpace(machine) ? Environment.MachineName : machine);
                 lastScreen = null;
             }
@@ -260,7 +269,7 @@ namespace ShopManager
         /// <summary>عند إغلاق البرنامج: أي تعديل على الملف بعد الإغلاق يُسجَّل "خارج البرنامج".</summary>
         public static void EndSession()
         {
-            try { Db.Exec("DELETE FROM Settings WHERE K IN ('" + KUser + "','" + KMachine + "','" + KScreen + "','" + KOp + "','" + KOpId + "','" + KAutoStock + "','" + KBulk + "')"); }
+            try { Db.Exec("DELETE FROM Settings WHERE K IN ('" + KUser + "','" + KMachine + "','" + KScreen + "','" + KOp + "','" + KOpId + "','" + KAutoStock + "','" + KBulk + "','" + KDocLines + "','" + KArchiving + "')"); }
             catch { }
         }
 
@@ -485,6 +494,19 @@ namespace ShopManager
                 if (ownOp) Db.ExecTx(c, tx, "DELETE FROM Settings WHERE K IN ('" + KOp + "','" + KOpId + "')");
                 ownOp = ownStock = false;
             }
+        }
+
+        /// <summary>
+        /// يحذف أسطر فاتورة قبل إعادة كتابتها عند التعديل دون نسخ كل سطر في السجل؛ المستدعي يكتب سطر «تعديل فاتورة» بالفرق.
+        /// العلامة داخل المعاملة: إن فشل الحفظ وأُلغيت المعاملة تختفي معها.
+        /// </summary>
+        public static int DeleteDocLines(SQLiteConnection c, SQLiteTransaction tx, string table, string fkCol, long docId)
+        {
+            if (!DocLineTables.Contains(table)) throw new ArgumentException(table);
+            PutTx(c, tx, KDocLines, table);
+            int n = Db.ExecTx(c, tx, "DELETE FROM " + table + " WHERE " + fkCol + "=@p0", docId);
+            Db.ExecTx(c, tx, "DELETE FROM Settings WHERE K='" + KDocLines + "'");
+            return n;
         }
 
         // ---------------- التعديل الجماعي (Action = 'B') ----------------

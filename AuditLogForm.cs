@@ -28,7 +28,13 @@ namespace ShopManager
         readonly DateTimePicker dtFrom = new DateTimePicker(), dtTo = new DateTimePicker();
         readonly ComboBox cmbUser = new ComboBox(), cmbMachine = new ComboBox(), cmbType = new ComboBox();
         readonly TextBox txtSearch = new TextBox();
-        readonly CheckBox chkAdds = new CheckBox(), chkRaw = new CheckBox();
+        readonly CheckBox chkAdds = new CheckBox(), chkRaw = new CheckBox(), chkArc = new CheckBox();
+        // الأرشيف (AuditArchive): اتصال خاص يضمّ ملف الأرشيف المجمّع إلى shop.db في عرض واحد AllAudit
+        System.Data.SQLite.SQLiteConnection arcConn;
+        string arcPath;
+        int arcFiles;
+        bool arcTried;
+        string Src { get { return arcConn != null ? "AllAudit" : "AuditLog"; } }
         readonly Label lblCount = new Label();
         readonly string recTbl, recKey, recLabel;      // وضع "سجل واحد"
         List<Item> items = new List<Item>();
@@ -75,6 +81,7 @@ namespace ShopManager
             txtSearch.Width = 200; txtSearch.Margin = new Padding(4, 10, 4, 0); txtSearch.PlaceholderText = "بحث: صنف، زبون، رقم...";
             chkAdds.Text = "إظهار الإضافات (بيع، شراء، دفعات، مصاريف، مرتجعات)"; chkAdds.AutoSize = true; chkAdds.Margin = new Padding(10, 12, 4, 0);
             chkRaw.Text = "التفاصيل الخام"; chkRaw.AutoSize = true; chkRaw.Margin = new Padding(10, 12, 4, 0);
+            chkArc.Text = "تضمين الأرشيف (أقدم من " + AuditArchive.KeepDays + " أيام)"; chkArc.AutoSize = true; chkArc.Margin = new Padding(10, 12, 4, 0);
 
             if (!rec)
             {
@@ -87,6 +94,7 @@ namespace ShopManager
             bar.Controls.Add(UI.Lbl("بحث:")); bar.Controls.Add(txtSearch);
             bar.Controls.Add(chkAdds);
             bar.Controls.Add(chkRaw);
+            bar.Controls.Add(chkArc);
             var btn = new Button { Text = "عرض العملية كاملة", AutoSize = true, Margin = new Padding(10, 8, 4, 0) };
             btn.Click += (a, b) => { if (grid.CurrentRow != null) ShowOperation(grid.CurrentRow.Index); };
             bar.Controls.Add(btn);
@@ -105,6 +113,15 @@ namespace ShopManager
             foreach (var cb in new[] { cmbUser, cmbMachine, cmbType }) cb.SelectedIndexChanged += (a, b) => Reload();
             chkAdds.CheckedChanged += (a, b) => Reload();
             chkRaw.CheckedChanged += (a, b) => Reload();
+            chkArc.CheckedChanged += (a, b) =>
+            {
+                if (loading) return;
+                if (chkArc.Checked && !OpenArchive()) { chkArc.Checked = false; return; }
+                if (!chkArc.Checked) CloseArchive();
+                Reload();
+            };
+            FormClosed += (a, b) => CloseArchive();
+            Disposed += (a, b) => CloseArchive();
             txtSearch.TextChanged += (a, b) => Render();
         }
 
@@ -137,7 +154,7 @@ namespace ShopManager
             cmbUser.Items.Add(new Opt { Text = "بلا مستخدم (قبل الدخول / خارج البرنامج)", Val = Outside });
             cmbUser.SelectedIndex = 0;
             cmbMachine.Items.Add(new Opt { Text = "الكل" });
-            foreach (DataRow r in Db.Query("SELECT DISTINCT Machine FROM AuditLog WHERE IFNULL(Machine,'')<>'' ORDER BY Machine").Rows)
+            foreach (DataRow r in Db.Query("SELECT DISTINCT Machine FROM " + Src + " WHERE IFNULL(Machine,'')<>'' ORDER BY Machine").Rows)
                 cmbMachine.Items.Add(new Opt { Text = Convert.ToString(r["Machine"]), Val = Convert.ToString(r["Machine"]) });
             cmbMachine.SelectedIndex = 0;
             foreach (var t in Types) cmbType.Items.Add(new Opt { Text = t.Key, Val = t.Value });
@@ -159,7 +176,7 @@ namespace ShopManager
             if (recTbl != null)
             {
                 string t = P(recTbl), k = P(recKey);
-                string w = "((a.Tbl=" + t + " AND a.RowKey=" + k + ") OR a.OpId IN (SELECT OpId FROM AuditLog WHERE Tbl=" + t + " AND RowKey=" + k + " AND OpId IS NOT NULL)";
+                string w = "((a.Tbl=" + t + " AND a.RowKey=" + k + ") OR a.OpId IN (SELECT OpId FROM " + Src + " WHERE Tbl=" + t + " AND RowKey=" + k + " AND OpId IS NOT NULL)";
                 // حساب الزبون/المورد: فواتيره ودفعاته ومرتجعاته (بالاسم المحفوظ مع كل سطر)
                 if ((recTbl == "Customers" || recTbl == "Suppliers") && recLabel != "")
                     w += " OR (a.Label=" + P(recLabel) + " AND a.Tbl IN (" + (recTbl == "Customers" ? "'Sales','Payments','SaleReturns','CustomerLedger'" : "'Purchases','Payments','PurchaseReturns'") + "))";
@@ -186,19 +203,19 @@ namespace ShopManager
             if (foldOld) where.Add("NOT (" + oldReprice + ")");
             // أسطر التغيير الخام لعملية لها سطر مقروء تُعرض معه (النقر المزدوج)، إلا بطلب. السطر الجماعي (B) مقروء بنفسه.
             if (!chkRaw.Checked)
-                where.Add("(a.Action IN ('E','B') OR a.OpId IS NULL OR NOT EXISTS (SELECT 1 FROM AuditLog e WHERE e.OpId=a.OpId AND e.Action='E'))");
+                where.Add("(a.Action IN ('E','B') OR a.OpId IS NULL OR NOT EXISTS (SELECT 1 FROM " + Src + " e WHERE e.OpId=a.OpId AND e.Action='E'))");
 
             string sql = "SELECT a.Id + 0 AS AId, a.At, IFNULL(u.Name,'') AS UName, IFNULL(a.Machine,'') AS Machine, IFNULL(a.Screen,'') AS Screen, IFNULL(a.OpId,'') AS OpId, " +
                          "IFNULL(a.Op,'') AS Op, IFNULL(a.Tbl,'') AS Tbl, IFNULL(a.RowKey,'') AS RowKey, IFNULL(a.Label,'') AS Label, a.Action, IFNULL(a.Changes,'') AS Changes " +
-                         "FROM AuditLog a LEFT JOIN Users u ON u.Id=a.UserId WHERE " + string.Join(" AND ", where) + " ORDER BY a.Id DESC LIMIT " + MaxRows;
+                         "FROM " + Src + " a LEFT JOIN Users u ON u.Id=a.UserId WHERE " + string.Join(" AND ", where) + " ORDER BY a.Id DESC LIMIT " + MaxRows;
             items = new List<Item>();
-            foreach (DataRow r in Db.Query(sql, ps.ToArray()).Rows) items.Add(FromRow(r));
+            foreach (DataRow r in Q(sql, ps.ToArray()).Rows) items.Add(FromRow(r));
             if (foldOld)
             {
                 whereOld.Add(oldReprice);
                 string q = "SELECT MAX(a.Id) + 0 AS AId, MIN(a.At) AS At, IFNULL(MAX(u.Name),'') AS UName, IFNULL(MAX(a.Machine),'') AS Machine, IFNULL(MAX(a.Screen),'') AS Screen, " +
-                           "a.OpId AS OpId, MAX(a.Op) AS Op, COUNT(*) AS N FROM AuditLog a LEFT JOIN Users u ON u.Id=a.UserId WHERE " + string.Join(" AND ", whereOld) + " GROUP BY a.OpId";
-                foreach (DataRow r in Db.Query(q, ps.ToArray()).Rows)
+                           "a.OpId AS OpId, MAX(a.Op) AS Op, COUNT(*) AS N FROM " + Src + " a LEFT JOIN Users u ON u.Id=a.UserId WHERE " + string.Join(" AND ", whereOld) + " GROUP BY a.OpId";
+                foreach (DataRow r in Q(q, ps.ToArray()).Rows)
                 {
                     int n = Convert.ToInt32(r["N"]);
                     var it = new Item
@@ -218,6 +235,74 @@ namespace ShopManager
             if (addsOk) items.AddRange(Additions(d1, d2, userVal));
             items = items.OrderByDescending(i => i.At).ThenByDescending(i => i.Id).ToList();
             Render();
+            // القديم في الأرشيف: يُفتح تلقائياً مرة واحدة إن طُلبت فترة أقدم مما في البرنامج، أو لم يوجد شيء لهذا السجل
+            if (arcConn == null && !arcTried)
+            {
+                bool need;
+                if (recTbl != null) need = !items.Any(i => i.Action != "A");   // سطر "إضافة" يأتي من جدول الفواتير لا من السجل
+                else
+                {
+                    object oldest = Db.Scalar("SELECT MIN(At) FROM AuditLog");
+                    need = oldest == null || oldest is DBNull || string.CompareOrdinal(d1, Convert.ToString(oldest).Substring(0, 10)) < 0;
+                }
+                // يُفتح مباشرة (قد نكون داخل المُنشئ قبل ربط حدث الخانة)، ثم تُعلَّم الخانة دون إعادة تحميل مزدوجة
+                if (need && AuditArchive.Files().Count > 0 && OpenArchive())
+                {
+                    loading = true; chkArc.Checked = true; loading = false;
+                    Reload();
+                }
+            }
+        }
+
+        DataTable Q(string sql, params object[] p)
+        {
+            if (arcConn == null) return Db.Query(sql, p);
+            using (var cmd = Db.Cmd(arcConn, sql, p))
+            using (var r = cmd.ExecuteReader())
+            {
+                var t = new DataTable();
+                t.Load(r);
+                return t;
+            }
+        }
+
+        bool OpenArchive()
+        {
+            if (arcConn != null) return true;
+            arcTried = true;
+            long rows;
+            try
+            {
+                Cursor = Cursors.WaitCursor;
+                arcPath = AuditArchive.BuildMerged(out arcFiles, out rows);
+                if (arcPath == null) { UI.Warn(this, "لا يوجد أرشيف بعد: كل سجل التعديلات ما زال في البرنامج."); return false; }
+                arcConn = Db.Open();
+                Db.ExecTx(arcConn, null, "ATTACH DATABASE @p0 AS arc", arcPath);
+                const string cols = "Id,At,UserId,Machine,Screen,OpId,Op,Tbl,RowKey,Label,Action,Changes";
+                // ما نُقل حُذف من البرنامج؛ إن بقي سطر في الاثنين (أرشفة انقطعت) يُعرض مرة واحدة
+                Db.ExecTx(arcConn, null, "CREATE TEMP VIEW AllAudit AS SELECT " + cols + " FROM main.AuditLog UNION ALL SELECT " + cols +
+                                         " FROM arc.AuditLog WHERE Id < (SELECT IFNULL(MIN(Id), 9e18) FROM main.AuditLog)");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                CloseArchive();
+                UI.Warn(this, "تعذّر فتح الأرشيف: " + ex.Message);
+                return false;
+            }
+            finally { Cursor = Cursors.Default; }
+        }
+
+        void CloseArchive()
+        {
+            try { arcConn?.Dispose(); } catch { }
+            arcConn = null;
+            if (arcPath != null)
+            {
+                System.Data.SQLite.SQLiteConnection.ClearAllPools();
+                try { System.IO.File.Delete(arcPath); } catch { }
+                arcPath = null;
+            }
         }
 
         Item FromRow(DataRow r)
@@ -315,7 +400,7 @@ namespace ShopManager
             grid.Columns["التفاصيل"].DefaultCellStyle.WrapMode = DataGridViewTriState.True;
             grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCellsExceptHeaders;
             foreach (DataGridViewColumn c in grid.Columns) c.SortMode = DataGridViewColumnSortMode.NotSortable;
-            lblCount.Text = shown + " سطر" + (items.Count >= MaxRows ? " (يُعرض آخر " + MaxRows + " فقط: ضيّق الفترة)" : "") +
+            lblCount.Text = shown + " سطر" + (arcConn != null ? " (مع الأرشيف: " + arcFiles + " ملف)" : "") + (items.Count >= MaxRows ? " (يُعرض آخر " + MaxRows + " فقط: ضيّق الفترة)" : "") +
                             "   |   انقر مرتين على سطر لرؤية العملية كاملة بكل تفاصيلها   |   الأحمر: حذف أو رمز خاطئ، الأخضر: إضافة، الأصفر: موافقات، الرمادي: إعادة تسعير آلية";
         }
 
@@ -347,9 +432,9 @@ namespace ShopManager
             if (it == null) return;
             var list = new List<Item>();
             if (it.OpId != "")
-                foreach (DataRow r in Db.Query("SELECT a.Id + 0 AS AId, a.At, IFNULL(u.Name,'') AS UName, IFNULL(a.Machine,'') AS Machine, IFNULL(a.Screen,'') AS Screen, IFNULL(a.OpId,'') AS OpId, " +
+                foreach (DataRow r in Q("SELECT a.Id + 0 AS AId, a.At, IFNULL(u.Name,'') AS UName, IFNULL(a.Machine,'') AS Machine, IFNULL(a.Screen,'') AS Screen, IFNULL(a.OpId,'') AS OpId, " +
                                                "IFNULL(a.Op,'') AS Op, IFNULL(a.Tbl,'') AS Tbl, IFNULL(a.RowKey,'') AS RowKey, IFNULL(a.Label,'') AS Label, a.Action, IFNULL(a.Changes,'') AS Changes " +
-                                               "FROM AuditLog a LEFT JOIN Users u ON u.Id=a.UserId WHERE a.OpId=@p0 ORDER BY a.Action='E' DESC, a.Id", it.OpId).Rows)
+                                               "FROM " + Src + " a LEFT JOIN Users u ON u.Id=a.UserId WHERE a.OpId=@p0 ORDER BY a.Action='E' DESC, a.Id", it.OpId).Rows)
                     list.Add(FromRow(r));
             else list.Add(it);
 

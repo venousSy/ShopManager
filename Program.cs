@@ -28,6 +28,7 @@ namespace ShopManager
             using (Audit.Scope("صيانة تلقائية عند التشغيل"))
                 Db.Init();
             if (Shift.ReceiveNote != null) Audit.Event(Shift.ReceiveNote[0], Shift.ReceiveNote[1], "Shifts", null, SyncConfig.Load().Machine);
+            AuditArchive.Run();                                  // سجل التعديلات الأقدم من أسبوع → ملف أرشيف (مرة في اليوم)
             Shift.EnsureStarted(SyncConfig.Load());
             try
             {

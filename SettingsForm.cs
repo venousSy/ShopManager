@@ -19,6 +19,7 @@ namespace ShopManager
         readonly TextBox txtLimit = new TextBox();
         readonly TextBox txtFreeze = new TextBox();
         readonly TextBox txtMinMargin = new TextBox();
+        readonly TextBox txtLogKeep = new TextBox();
         readonly ComboBox cmbPrintMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         readonly ComboBox cmbPrinter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         readonly CheckBox chkAutoPrint = new CheckBox { Text = "اطبع إيصال 80mm فوراً عند حفظ أي فاتورة بيع", AutoSize = true };
@@ -57,6 +58,7 @@ namespace ShopManager
             Row(tl, "حدّ الدين الذي توضع بجانبه إشارة (ل.س)", txtLimit);
             Row(tl, "تجميد الدين بعد كم يوماً بلا حركة", txtFreeze);
             Row(tl, "نبّهني في المشتريات إن كان الربح أقل من (% من سعر الشراء)", txtMinMargin);
+            Row(tl, "سجل التعديلات: يبقى في البرنامج كم يوماً (الأقدم يُنقل للأرشيف)", txtLogKeep);
 
             cmbPrintMode.Items.AddRange(new object[] { "ورق A4 (مع معاينة)", "إيصال حراري 80mm (طباعة مباشرة)" });
             cmbPrinter.Items.Add(DefaultPrinterLabel);
@@ -183,6 +185,7 @@ namespace ShopManager
             txtLimit.Text = Db.Get("debt_limit", "200000");
             txtFreeze.Text = Db.Get("freeze_days", "20");
             txtMinMargin.Text = Db.Get("min_margin", "8");
+            txtLogKeep.Text = AuditArchive.KeepDays.ToString(System.Globalization.CultureInfo.InvariantCulture);
             cmbPrintMode.SelectedIndex = Db.Get("print_mode", InvoicePrinter.ModeA4) == InvoicePrinter.ModeReceipt ? 1 : 0;
             string pr = Db.Get("receipt_printer", "");
             int pi = pr == "" ? 0 : cmbPrinter.Items.IndexOf(pr);
@@ -227,6 +230,7 @@ namespace ShopManager
             Db.Set("opening_capital", Db.Num(txtCapital.Text).ToString(inv));
             Db.Set("debt_limit", (Db.Num(txtLimit.Text) > 0 ? Db.Num(txtLimit.Text) : 200000).ToString(inv));
             Db.Set("freeze_days", ((int)Db.Num(txtFreeze.Text) > 0 ? (int)Db.Num(txtFreeze.Text) : 20).ToString(inv));
+            Db.Set(AuditArchive.KKeepDays, ((int)Db.Num(txtLogKeep.Text) >= 1 ? (int)Db.Num(txtLogKeep.Text) : AuditArchive.DefaultKeep).ToString(inv));
             Db.Set("min_margin", (txtMinMargin.Text.Trim() == "" || Db.Num(txtMinMargin.Text) < 0 ? 8 : Db.Num(txtMinMargin.Text)).ToString(inv));
             Db.Set("print_mode", cmbPrintMode.SelectedIndex == 1 ? InvoicePrinter.ModeReceipt : InvoicePrinter.ModeA4);
             string printer = Convert.ToString(cmbPrinter.SelectedItem);

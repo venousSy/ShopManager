@@ -1610,10 +1610,12 @@ namespace ShopManager
                 double p = Db.Num(Convert.ToString(r.Cells["Price"].Value));
                 if (q <= 0) { UI.Warn(this, "الكمية غير صحيحة للصنف: " + r.Cells["Name"].Value); return false; }
                 string kind = KindOf(r);
-                if (sale && kind == "" && q > Db.Num(Convert.ToString(r.Cells["Stock"].Value)))
+                double stockNow = Db.Num(Convert.ToString(r.Cells["Stock"].Value));
+                if (sale && kind == "" && q > stockNow)
                 {
                     overStock = true;
-                    overNames.Add(r.Cells["Name"].Value + " (" + Audit.Q(q) + " والمخزون " + Audit.Q(Db.Num(Convert.ToString(r.Cells["Stock"].Value))) + ")");
+                    // سجل التعديلات: فقط صنف مخزونه المسجّل موجب (مجرود فعلاً)؛ الصفر والسالب = مخزون غير متابَع، فلا معنى للموافقة عليه
+                    if (stockNow > 0) overNames.Add(r.Cells["Name"].Value + " (" + Audit.Q(q) + " والمخزون " + Audit.Q(stockNow) + ")");
                 }
                 bool gift = sale && IsGift(r);
                 // سطر العلبة يُحفظ بالقطع: الكمية × عدد القطع، والسعر ÷ عدد القطع
@@ -1739,7 +1741,7 @@ namespace ShopManager
             }
             // يُطفأ من الإعدادات أثناء البيع قبل الجرد، ويُعاد تشغيله بعده
             if (overStock && Db.Get("stock_warning", "1") == "1" && !UI.Confirm(this, "بعض الكميات أكبر من المخزون المسجّل. هل تريد المتابعة؟")) return false;
-            if (overStock) approvals.Add("كميات أكبر من المخزون المسجّل: " + string.Join("، ", overNames));
+            if (overNames.Count > 0) approvals.Add("كميات أكبر من المخزون المسجّل: " + string.Join("، ", overNames));
             if (sale && disc > 0) approvals.Add("خصم " + Audit.M(disc) + " ل.س من " + Audit.M(sub));
 
             string now = Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv);
@@ -1774,7 +1776,7 @@ namespace ShopManager
                                 Db.ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)+@p0 WHERE Id=@p1", oi[1], (int)oi[0]);
                                 oldCosts[(int)oi[0]] = oi[2];
                             }
-                            Db.ExecTx(c, tx, "DELETE FROM SaleItems WHERE SaleId=@p0", editId);
+                            Audit.DeleteDocLines(c, tx, "SaleItems", "SaleId", editId);   // الفرق يُكتب بسطر «تعديل فاتورة بيع» أدناه
                             Db.ExecTx(c, tx, "UPDATE Sales SET CustomerId=@p0, Total=@p1, Discount=@p2, Net=@p3, Paid=@p4, Remaining=@p5, PrevBalance=@p6 WHERE Id=@p7",
                                 pid, sub, disc, net, paid, rem, prevToStore, editId);
                             saleId = editId;
@@ -1863,7 +1865,7 @@ namespace ShopManager
                             }
                             foreach (var oi in oldItems)
                                 Db.ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)-@p0 WHERE Id=@p1", oi[1], (int)oi[0]);
-                            Db.ExecTx(c, tx, "DELETE FROM PurchaseItems WHERE PurchaseId=@p0", editId);
+                            Audit.DeleteDocLines(c, tx, "PurchaseItems", "PurchaseId", editId);   // الفرق يُكتب بسطر «تعديل فاتورة مشتريات»
                             Db.ExecTx(c, tx, "UPDATE Purchases SET SupplierId=@p0, InvoiceNo=@p1, Currency=@p2, Rate=@p3, Total=@p4, Discount=@p5, Net=@p6, Paid=@p7, Remaining=@p8, NetSYP=@p9, PaidSYP=@p10, RemainingSYP=@p11 WHERE Id=@p12",
                                 pid, txtInvNo.Text.Trim(), cur, prate, sub, disc, net, paid, rem, Money.R(net * prate), Money.R(paid * prate), Money.R(rem * prate), editId);
                             purId = editId;
