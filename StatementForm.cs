@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
@@ -148,7 +148,7 @@ namespace ShopManager
             string sql = cust
                 ? "SELECT Date AS d, 'فاتورة بيع رقم ' || Id AS t, 'SYP' AS cur, Net AS debit, Paid AS credit, Id + 0 AS inv, 1 AS g, 0 AS s, 'S' || Id AS k, " +
                   "CASE WHEN ABS(IFNULL(Net,0) - IFNULL(Paid,0)) <= 0.0001 THEN 1 ELSE 0 END AS cash, " + UserOf("Sales") + " AS un FROM Sales WHERE CustomerId=@p0 " +
-                  "UNION ALL SELECT Date, 'دفعة ' || IFNULL(Note,''), 'SYP', 0, Amount, 0, 1, 0, 'P' || Id, 0, " + UserOf("Payments") + " FROM Payments WHERE PartyType='C' AND PartyId=@p0 " +
+                  "UNION ALL SELECT Date, CASE WHEN IFNULL(WriteOff,0)=1 THEN IFNULL(Note,'شطب دين معدوم') ELSE 'دفعة ' || IFNULL(Note,'') END, 'SYP', 0, Amount, 0, 1, 0, 'P' || Id, 0, " + UserOf("Payments") + " FROM Payments WHERE PartyType='C' AND PartyId=@p0 " +
                   "UNION ALL SELECT Date, 'مرتجع من فاتورة رقم ' || SaleId, 'SYP', 0, DebtReduction, SaleId, 1, 0, 'R' || Id, 0, " + UserOf("SaleReturns") + " FROM SaleReturns WHERE CustomerId=@p0 AND DebtReduction>0 " +
                   "UNION ALL SELECT IFNULL(OpeningDate,''), 'رصيد سابق (مستورد من الدفتر القديم)', 'SYP', OpeningBalance, 0, 0, 0, -1, 'O', 0, '' FROM Customers WHERE Id=@p0 AND IFNULL(OpeningBalance,0)<>0 " +
                   "UNION ALL SELECT IFNULL(Date,''), IFNULL(Note,''), 'SYP', IFNULL(Debit,0), IFNULL(Credit,0), -1, 0, Seq, 'L' || Id, 0, " + UserOf("CustomerLedger") + " FROM CustomerLedger WHERE CustomerId=@p0 ORDER BY g, s, d"

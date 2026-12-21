@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Data;
 using System.Drawing;
 using System.Globalization;
@@ -20,21 +20,21 @@ namespace ShopManager
 
         sealed class Pay
         {
-            public long Id; public int CustId; public string CustName = "", Date = "", Note = "", By = ""; public double Amount;
+            public long Id; public int CustId; public string CustName = "", Date = "", Note = "", By = ""; public double Amount; public bool WriteOff;
         }
 
         static Pay Load(long id)
         {
             DataTable t = Db.Query(
                 "SELECT p.Id, p.PartyId, IFNULL(c.Name,'') AS CName, IFNULL(p.Date,'') AS Date, IFNULL(p.Note,'') AS Note, p.Amount, " +
-                "IFNULL((SELECT Name FROM Users WHERE Id=p.UserId),'') AS ByName " +
+                "IFNULL((SELECT Name FROM Users WHERE Id=p.UserId),'') AS ByName, IFNULL(p.WriteOff,0) AS WO " +
                 "FROM Payments p LEFT JOIN Customers c ON c.Id=p.PartyId WHERE p.Id=@p0 AND p.PartyType='C'", id);
             if (t.Rows.Count == 0) return null;
             DataRow r = t.Rows[0];
             return new Pay
             {
                 Id = Convert.ToInt64(r["Id"]), CustId = Convert.ToInt32(r["PartyId"]), CustName = Convert.ToString(r["CName"]),
-                Date = Convert.ToString(r["Date"]), Note = Convert.ToString(r["Note"]), Amount = Db.D(r["Amount"]), By = Convert.ToString(r["ByName"])
+                Date = Convert.ToString(r["Date"]), Note = Convert.ToString(r["Note"]), Amount = Db.D(r["Amount"]), By = Convert.ToString(r["ByName"]), WriteOff = Db.D(r["WO"]) == 1
             };
         }
 
@@ -50,6 +50,7 @@ namespace ShopManager
         static bool Allowed(IWin32Window owner, Pay p, string what)
         {
             if (p == null) { UI.Warn(owner, "الدفعة غير موجودة (ربما حُذفت). أعد فتح الكشف."); return false; }
+            if (p.WriteOff) { UI.Warn(owner, "هذا شطب دين معدوم، وليس دفعة. يُلغى من شاشة «الخسائر» (تبويب الديون المعدومة)."); return false; }
             if (!Session.Can(Perm.EditPayments))
             {
                 UI.Warn(owner, "لا تملك صلاحية " + what + " الدفعات.\nيعطيها المدير من شاشة المستخدمين: «" + Perm.Label(Perm.EditPayments) + "».");
@@ -320,7 +321,7 @@ namespace ShopManager
                 "SELECT p.Id + 0 AS \"رقم\", substr(IFNULL(p.Date,''),1,16) AS \"التاريخ\", p.Amount AS \"المبلغ\", IFNULL(p.Note,'') AS \"ملاحظة\", " +
                 "IFNULL((SELECT Name FROM Users WHERE Id=p.UserId),'') AS \"سجّلها\", " +
                 "CASE WHEN p.EditedAt IS NULL THEN '' ELSE IFNULL((SELECT Name FROM Users WHERE Id=p.EditedBy),'') || ' ‎' || substr(p.EditedAt,1,16) END AS \"آخر تعديل\" " +
-                "FROM Payments p WHERE p.PartyType='C' AND p.PartyId=@p0 ORDER BY p.Date DESC, p.Id DESC", custId);
+                "FROM Payments p WHERE p.PartyType='C' AND IFNULL(p.WriteOff,0)=0 AND p.PartyId=@p0 ORDER BY p.Date DESC, p.Id DESC", custId);
             grid.DataSource = t;
             if (grid.Columns["المبلغ"] != null) { grid.Columns["المبلغ"].DefaultCellStyle.Format = Money.Format; grid.Columns["المبلغ"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter; }
             if (grid.Columns["رقم"] != null) grid.Columns["رقم"].FillWeight = 40;

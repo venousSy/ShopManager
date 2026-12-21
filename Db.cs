@@ -728,6 +728,30 @@ namespace ShopManager
                  "AmountUsd REAL NOT NULL, Amount REAL, Currency TEXT, Rate REAL, Cash INTEGER NOT NULL DEFAULT 0, SnapshotId INTEGER, ClosingId INTEGER, Note TEXT, UserId INTEGER)");
             Exec("CREATE INDEX IF NOT EXISTS ix_partnermoves_partner ON PartnerMoves(PartnerId, Date)");
 
+            // المرحلة 3 (Losses.cs): أنواع المصاريف، المصاريف الدورية، "مدفوع من" (0 = الصندوق، وإلا رقم الشريك من جيبه)،
+            // التالف ومنتهي الصلاحية (StockLosses)، وشطب الديون المعدومة (دفعة زبون WriteOff=1 لا تدخل الصندوق).
+            void AddCol(string table, string col, string def)
+            {
+                foreach (DataRow r in Query("PRAGMA table_info(" + table + ")").Rows)
+                    if (Convert.ToString(r["name"]) == col) return;
+                Exec("ALTER TABLE " + table + " ADD COLUMN " + col + " " + def);
+            }
+            AddCol("Expenses", "PaidBy", "INTEGER DEFAULT 0");
+            AddCol("Expenses", "RecurringId", "INTEGER");
+            AddCol("PartnerMoves", "ExpenseId", "INTEGER");
+            AddCol("Payments", "WriteOff", "INTEGER DEFAULT 0");
+            Exec("CREATE TABLE IF NOT EXISTS ExpenseCategories(Name TEXT PRIMARY KEY, Sort INTEGER DEFAULT 0)");
+            if (Convert.ToInt64(Scalar("SELECT COUNT(*) FROM ExpenseCategories")) == 0)
+            {
+                string[] cats = { "إيجار", "كهرباء", "أمبير", "مياه", "إنترنت", "رواتب", "نقل", "صيانة", "ضيافة", "متفرقات" };
+                for (int i = 0; i < cats.Length; i++) Exec("INSERT OR IGNORE INTO ExpenseCategories(Name,Sort) VALUES(@p0,@p1)", cats[i], i);
+            }
+            Exec("CREATE TABLE IF NOT EXISTS RecurringExpenses(Id INTEGER PRIMARY KEY AUTOINCREMENT, Category TEXT, Description TEXT NOT NULL, " +
+                 "EveryMonths INTEGER NOT NULL DEFAULT 1, NextDue TEXT NOT NULL, PaidBy INTEGER DEFAULT 0, LastAmount REAL, Active INTEGER NOT NULL DEFAULT 1)");
+            Exec("CREATE TABLE IF NOT EXISTS StockLosses(Id INTEGER PRIMARY KEY AUTOINCREMENT, Date TEXT NOT NULL, ProductId INTEGER NOT NULL, Name TEXT, " +
+                 "Qty REAL NOT NULL, UnitCost REAL NOT NULL DEFAULT 0, Reason TEXT NOT NULL, Note TEXT, UserId INTEGER)");
+            Exec("CREATE INDEX IF NOT EXISTS ix_stocklosses_date ON StockLosses(Date)");
+
             // اختصارات فاتورة البيع (رصيد، بذر، عرق بلدي بأحجامه): أول تشغيل فقط
             QuickKeys.Seed();
 

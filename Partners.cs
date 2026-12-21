@@ -15,7 +15,7 @@ namespace ShopManager
     /// </summary>
     public static class Partners
     {
-        public const string CapitalIn = "capital_in", Withdraw = "withdraw", Share = "share", LossShare = "loss_share", LossCover = "loss_cover";
+        public const string CapitalIn = "capital_in", Withdraw = "withdraw", Share = "share", LossShare = "loss_share", LossCover = "loss_cover", Reimburse = "reimburse";
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
         public static string KindName(string k)
@@ -27,12 +27,13 @@ namespace ShopManager
                 case Share: return "حصة ربح شهر";
                 case LossShare: return "نصيب خسارة شهر";
                 case LossCover: return "تغطية خسارة";
+                case Reimburse: return "مصروف دفعه من جيبه";
                 default: return k;
             }
         }
 
         /// <summary>أثر الحركة على حساب الأرباح (+1 له، −1 عليه، 0 لا تخصّه).</summary>
-        public const string ProfitSign = "CASE Kind WHEN 'share' THEN 1 WHEN 'loss_cover' THEN 1 WHEN 'withdraw' THEN -1 WHEN 'loss_share' THEN -1 ELSE 0 END";
+        public const string ProfitSign = "CASE Kind WHEN 'share' THEN 1 WHEN 'loss_cover' THEN 1 WHEN 'reimburse' THEN 1 WHEN 'withdraw' THEN -1 WHEN 'loss_share' THEN -1 ELSE 0 END";
         /// <summary>أثر الحركة على الصندوق (+ دخل، − خرج) لما Cash=1.</summary>
         public const string CashSign = "CASE Kind WHEN 'capital_in' THEN 1 WHEN 'loss_cover' THEN 1 WHEN 'withdraw' THEN -1 ELSE 0 END";
         /// <summary>المبلغ بالليرة كما دخل/خرج (الدولار بسعر يومه).</summary>
@@ -111,6 +112,29 @@ namespace ShopManager
                         Convert.ToString(s["At"]), owner, Math.Round(Db.D(s["CapitalUsd"]), 2), Db.D(s["Rate"]), snapId,
                         "رأس المال عند الاستلام (لقطة رقم " + snapId + ")", Session.User?.Id);
             return true;
+        }
+
+        /// <summary>
+        /// المصاريف التي دفعها شريك من جيبه (Expenses.PaidBy) تصير له مستحقات يحق سحبها (reimburse)، بالدولار بسعر يوم تسجيلها.
+        /// تُطابَق مع المصاريف بعد كل حفظ أو تراجع: تُضاف الناقصة، ويُحدَّث المبلغ والتاريخ، ويُحذف ما لم يعد له مصروف. لا تكتب شيئاً إن كانت متطابقة.
+        /// </summary>
+        public static void SyncExpenses()
+        {
+            const string Stale = "FROM PartnerMoves m WHERE m.ExpenseId IS NOT NULL AND NOT EXISTS (SELECT 1 FROM Expenses e WHERE e.Id=m.ExpenseId AND IFNULL(e.PaidBy,0)=m.PartnerId)";
+            const string Changed = "FROM PartnerMoves m JOIN Expenses e ON e.Id=m.ExpenseId AND IFNULL(e.PaidBy,0)=m.PartnerId WHERE IFNULL(m.Amount,0)<>IFNULL(e.Amount,0) OR m.Date<>IFNULL(e.Date,'')";
+            const string Missing = "FROM Expenses e WHERE IFNULL(e.PaidBy,0)<>0 AND EXISTS (SELECT 1 FROM Partners p WHERE p.Id=e.PaidBy) AND NOT EXISTS (SELECT 1 FROM PartnerMoves m WHERE m.ExpenseId=e.Id AND m.PartnerId=e.PaidBy)";
+            if (Convert.ToInt64(Db.Scalar("SELECT (SELECT COUNT(*) " + Stale + ") + (SELECT COUNT(*) " + Changed + ") + (SELECT COUNT(*) " + Missing + ")")) == 0) return;
+            using (Audit.Scope("مصاريف دفعها الشركاء من جيبهم"))
+            {
+                Db.Exec("DELETE FROM PartnerMoves WHERE Id IN (SELECT m.Id " + Stale + ")");
+                Db.Exec("UPDATE PartnerMoves SET Amount=(SELECT e.Amount FROM Expenses e WHERE e.Id=PartnerMoves.ExpenseId), " +
+                        "AmountUsd=ROUND((SELECT e.Amount FROM Expenses e WHERE e.Id=PartnerMoves.ExpenseId)/IFNULL(NULLIF(Rate,0),1),2), " +
+                        "Date=(SELECT IFNULL(e.Date,'') FROM Expenses e WHERE e.Id=PartnerMoves.ExpenseId) WHERE Id IN (SELECT m.Id " + Changed + ")");
+                Db.Exec("INSERT INTO PartnerMoves(Date,PartnerId,Kind,AmountUsd,Amount,Currency,Rate,Cash,ExpenseId,Note,UserId) " +
+                        "SELECT IFNULL(e.Date,''), e.PaidBy, 'reimburse', ROUND(IFNULL(e.Amount,0)/@p0,2), IFNULL(e.Amount,0), 'SYP', @p0, 0, e.Id, " +
+                        "'مصروف: ' || IFNULL(e.Description,'') || CASE WHEN IFNULL(e.Category,'')<>'' THEN ' (' || e.Category || ')' ELSE '' END, @p1 " + Missing,
+                        Db.Rate, Session.User?.Id);
+            }
         }
 
         /// <summary>عند إلغاء لقطة الاستلام: يُحذف إيداعها (يبقى في سجل التعديلات).</summary>
@@ -223,7 +247,7 @@ namespace ShopManager
             Btn("إضافة شريك", () => EditPartner(true));
             Btn("تعديل الشريك", () => EditPartner(false));
             Btn("إيداع رأس مال...", () => RecordMove(Partners.CapitalIn), Color.FromArgb(214, 238, 214));
-            Btn("سحب أرباح...", () => RecordMove(Partners.Withdraw), Color.FromArgb(250, 236, 205));
+            Btn("سحب (أرباح أو مستحقات)...", () => RecordMove(Partners.Withdraw), Color.FromArgb(250, 236, 205));
             Btn("حذف الحركة المحددة", DeleteMove, Color.FromArgb(245, 215, 215));
 
             var note = new Label
@@ -240,6 +264,7 @@ namespace ShopManager
             Controls.Add(bar);
 
             if (!canEdit) Status("للعرض فقط: التعديل يحتاج صلاحية (حسابات الشركاء).", true);
+            if (canEdit) Partners.SyncExpenses();
             if (canEdit && Partners.SyncTakeover()) Status("✓ سُجّل رأس مال لقطة الاستلام لصاحب رأس المال.", false);
             Reload();
         }
@@ -281,7 +306,7 @@ namespace ShopManager
             Col(gridP, "ProfitPct", "نسبة الربح %", 10, "0.##");
             Col(gridP, "OwnerText", "رأس المال", 14);
             Col(gridP, "CapitalUsd", "رأس المال $", 13, "#,0.##");
-            Col(gridP, "ProfitUsd", "رصيد الأرباح $ (يحق سحبه)", 16, "#,0.##");
+            Col(gridP, "ProfitUsd", "رصيد يحق سحبه $ (أرباح ومستحقات)", 16, "#,0.##");
             Col(gridP, "UserName", "المستخدم المرتبط", 12);
             Col(gridP, "ActiveText", "الحالة", 8);
             gridP.DataSource = partners;

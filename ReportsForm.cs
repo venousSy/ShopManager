@@ -63,7 +63,9 @@ namespace ShopManager
             double gross = revenue - cogs;
             // فروق الجرد المثبّت في الفترة (الافتتاحي وتصحيح الأرصدة السالبة لا تدخل في الربح)
             Stocktake.PeriodDiffs(d1, d2, out double countShort, out double countSurplus, out double countNegFix);
-            double netProfit = gross - expenses - countShort + countSurplus;
+            // التالف والديون المعدومة (Losses.cs). الهدايا داخلة أصلاً في تكلفة المباع: سطر للعرض فقط
+            Losses.PeriodTotals(d1, d2, out double damages, out double badDebts, out double gifts);
+            double netProfit = gross - expenses - countShort + countSurplus - damages - badDebts;
 
             // ---- رأس المال (حتى الآن): الحساب في Capital.cs ----
             var cf = Capital.Now();
@@ -86,7 +88,12 @@ namespace ShopManager
             if (retTotal > 0) t.Rows.Add("منها مرتجعات مبيعات مخصومة", Fmt(retTotal) + " ل.س");
             t.Rows.Add("تكلفة البضاعة المباعة", Fmt(cogs) + " ل.س");
             t.Rows.Add("مجمل الربح", Fmt(gross) + " ل.س");
+            if (gifts != 0) t.Rows.Add("منها تكلفة الهدايا (داخلة في تكلفة المباع)", Fmt(gifts) + " ل.س");
             t.Rows.Add("المصاريف", Fmt(expenses) + " ل.س");
+            foreach (DataRow er in Db.Query("SELECT IFNULL(NULLIF(Category,''),'بلا نوع') AS C, SUM(Amount) AS A FROM Expenses WHERE substr(Date,1,10) BETWEEN @p0 AND @p1 GROUP BY 1 ORDER BY 2 DESC", d1, d2).Rows)
+                t.Rows.Add("    " + er["C"], Fmt(Db.D(er["A"])) + " ل.س");
+            if (damages != 0) t.Rows.Add("التالف ومنتهي الصلاحية (بسعر الشراء)", Fmt(damages) + " ل.س");
+            if (badDebts != 0) t.Rows.Add("ديون معدومة مشطوبة", Fmt(badDebts) + " ل.س");
             if (countShort != 0) t.Rows.Add("نقص الجرد (بسعر الشراء)", Fmt(countShort) + " ل.س");
             if (countSurplus != 0) t.Rows.Add("زيادة الجرد (بسعر الشراء)", Fmt(countSurplus) + " ل.س");
             if (countNegFix != 0) t.Rows.Add("تصحيح أرصدة سالبة بالجرد (مشتريات لم تُسجَّل، لا يدخل في الربح)", Fmt(countNegFix) + " ل.س");

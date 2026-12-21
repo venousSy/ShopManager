@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Drawing;
@@ -92,7 +92,7 @@ namespace ShopManager
             st.RetTotal = Db.D(r["T"]); st.RetCash = Db.D(r["C"]);
             st.RetCost = Db.D(Db.Scalar("SELECT IFNULL(SUM(ri.Qty*ri.UnitCost),0) FROM SaleReturnItems ri JOIN SaleReturns r ON r.Id=ri.ReturnId WHERE " + wr, pr));
             st.Expenses = Db.D(Db.Scalar("SELECT IFNULL(SUM(x.Amount),0) FROM Expenses x WHERE " + wx, px));
-            st.CustPay = Db.D(Db.Scalar("SELECT IFNULL(SUM(py.Amount),0) FROM Payments py WHERE py.PartyType='C' AND " + wp, pp));
+            st.CustPay = Db.D(Db.Scalar("SELECT IFNULL(SUM(py.Amount),0) FROM Payments py WHERE py.PartyType='C' AND IFNULL(py.WriteOff,0)=0 AND " + wp, pp));
             return st;
         }
 

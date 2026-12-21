@@ -78,10 +78,10 @@ namespace ShopManager
                 Invoices = Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM Sales WHERE Id>@p0", m("Sales"))),
                 NetSales = sum("SELECT IFNULL(SUM(Net),0) FROM Sales WHERE Id>@p0", "Sales"),
                 SalesPaid = sum("SELECT IFNULL(SUM(Paid),0) FROM Sales WHERE Id>@p0", "Sales"),
-                CustomerPayments = sum("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE PartyType='C' AND Id>@p0", "Payments"),
+                CustomerPayments = sum("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE PartyType='C' AND IFNULL(WriteOff,0)=0 AND Id>@p0", "Payments"),
                 SupplierPayments = sum("SELECT IFNULL(SUM(CASE WHEN IFNULL(Currency,'SYP')='USD' THEN Amount*IFNULL(Rate,1) ELSE Amount END),0) FROM Payments WHERE PartyType='S' AND Id>@p0", "Payments"),
                 PurchasesPaid = sum("SELECT IFNULL(SUM(PaidSYP),0) FROM Purchases WHERE Id>@p0", "Purchases"),
-                Expenses = sum("SELECT IFNULL(SUM(Amount),0) FROM Expenses WHERE Id>@p0", "Expenses"),
+                Expenses = sum("SELECT IFNULL(SUM(Amount),0) FROM Expenses WHERE IFNULL(PaidBy,0)=0 AND Id>@p0", "Expenses"),
                 SaleRefunds = sum("SELECT IFNULL(SUM(RefundCash),0) FROM SaleReturns WHERE Id>@p0", "SaleReturns"),
                 PurchaseRefunds = sum("SELECT IFNULL(SUM(CASE WHEN IFNULL(Currency,'SYP')='USD' THEN RefundCash*IFNULL(Rate,1) ELSE RefundCash END),0) FROM PurchaseReturns WHERE Id>@p0", "PurchaseReturns"),
                 // إيداع/سحب الشركاء من الصندوق. وردية بدأت قبل وجود الجدول (لا علامة له): بالوقت منذ بدايتها
@@ -260,6 +260,8 @@ namespace ShopManager
             }
         }
 
+        const string NotCounted = "⚠ اكتب المبلغ المعدود: الإقفال الشهري يحتاجه.";
+
         static bool AskCounted(Form owner, Report r, SyncConfig cfg, out double? counted)
         {
             counted = null;
@@ -289,12 +291,12 @@ namespace ShopManager
                 };
                 var row = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 56, Padding = new Padding(12, 8, 12, 0) };
                 var txt = new TextBox { Width = 160, Font = new Font("Segoe UI", 13) };
-                row.Controls.Add(new Label { Text = "الصندوق الآن − مبلغ البداية (اختياري):", AutoSize = true, Margin = new Padding(4, 10, 4, 0) });
+                row.Controls.Add(new Label { Text = "الصندوق الآن − مبلغ البداية:", AutoSize = true, Margin = new Padding(4, 10, 4, 0) });
                 row.Controls.Add(txt);
                 var diff = new Label { Dock = DockStyle.Top, Height = 36, Padding = new Padding(16, 0, 16, 0), Font = new Font("Segoe UI", 12, FontStyle.Bold) };
                 txt.TextChanged += (a, b) =>
                 {
-                    if (txt.Text.Trim() == "") { diff.Text = ""; return; }
+                    if (txt.Text.Trim() == "") { diff.Text = NotCounted; diff.ForeColor = Color.Firebrick; return; }
                     double d = Db.Num(txt.Text) - r.ExpectedCash;
                     diff.Text = Math.Abs(d) < 0.5 ? "✔ الصندوق مطابق" : (d > 0 ? "زيادة: " : "نقص: ") + n(Math.Abs(d)) + " ل.س";
                     diff.ForeColor = Math.Abs(d) < 0.5 ? Color.DarkGreen : Color.Firebrick;
@@ -304,9 +306,18 @@ namespace ShopManager
                 f.Controls.Add(diff); f.Controls.Add(row); f.Controls.Add(lbl);
                 f.Controls.Add(ok); f.Controls.Add(cancel);
                 f.AcceptButton = ok; f.CancelButton = cancel;
-                if (f.ShowDialog(owner) != DialogResult.OK) return false;
-                if (txt.Text.Trim() != "") counted = Db.Num(txt.Text);
-                return true;
+                diff.Text = NotCounted; diff.ForeColor = Color.Firebrick;
+                while (true)
+                {
+                    if (f.ShowDialog(owner) != DialogResult.OK) return false;
+                    if (txt.Text.Trim() != "") { counted = Db.Num(txt.Text); return true; }
+                    // عدّ الصندوق غير إجباري (قرار الشركاء)، لكن تنبيه قوي: الإقفال الشهري يعتمد على النقد المعدود
+                    if (MessageBox.Show(owner, "⚠ لم تعدّ الصندوق.\n\nبدون العدّ لا يُعرف إن كان في الصندوق نقص أو زيادة، والإقفال الشهري وحساب الأرباح يعتمدان على النقد المعدود.\n\n" +
+                                               "هل تريد الإغلاق بدون عدّ؟ (اختر «لا» للرجوع وكتابة المبلغ)", "الصندوق لم يُعَدّ",
+                                        MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
+                                        MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign) == DialogResult.Yes) return true;
+                    txt.Focus();
+                }
             }
         }
     }

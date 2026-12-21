@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Drawing;
@@ -164,17 +164,17 @@ namespace ShopManager
         internal static DataTable Moves(Dictionary<string, long[]> r)
         {
             Func<string, long[]> R = t => r.ContainsKey(t) ? r[t] : new long[] { 0, 0 };
-            long[] s = R("Sales"), p = R("Payments"), e = R("Expenses"), sr = R("SaleReturns"), pu = R("Purchases"), pr = R("PurchaseReturns");
+            long[] s = R("Sales"), p = R("Payments"), e = R("Expenses"), sr = R("SaleReturns"), pu = R("Purchases"), pr = R("PurchaseReturns"), pm = R("PartnerMoves");
             string sql =
                 // "s.Id + 0" لا "s.Id": DataTable.Load يجعل Id الخام مفتاحاً فيدمج دفعةً وفاتورةً لهما الرقم نفسه في سطر واحد
                 "SELECT 'فاتورة بيع' AS \"النوع\", s.Id + 0 AS \"الرقم\", substr(s.Date,1,16) AS \"الوقت\", IFNULL(c.Name,'نقدي') AS \"البيان\", s.Net AS \"المبلغ\", s.Paid AS \"أثرها على الصندوق\", IFNULL(u.Name,'') AS \"المستخدم\", 1 AS K, s.Id + 0 AS O " +
                 "FROM Sales s LEFT JOIN Customers c ON c.Id=s.CustomerId LEFT JOIN Users u ON u.Id=s.UserId WHERE s.Id>@p0 AND s.Id<=@p1 " +
-                "UNION ALL SELECT CASE WHEN py.PartyType='C' THEN 'دفعة من زبون' ELSE 'دفعة لمورد' END, py.Id, substr(py.Date,1,16), " +
+                "UNION ALL SELECT CASE WHEN IFNULL(py.WriteOff,0)=1 THEN 'شطب دين معدوم' WHEN py.PartyType='C' THEN 'دفعة من زبون' ELSE 'دفعة لمورد' END, py.Id, substr(py.Date,1,16), " +
                 "IFNULL(CASE WHEN py.PartyType='C' THEN c.Name ELSE sp.Name END,'') || CASE WHEN IFNULL(py.Note,'')<>'' THEN ' — ' || py.Note ELSE '' END, " +
                 "CASE WHEN IFNULL(py.Currency,'SYP')='USD' THEN py.Amount*IFNULL(py.Rate,1) ELSE py.Amount END, " +
-                "CASE WHEN py.PartyType='C' THEN py.Amount ELSE -(CASE WHEN IFNULL(py.Currency,'SYP')='USD' THEN py.Amount*IFNULL(py.Rate,1) ELSE py.Amount END) END, IFNULL(u.Name,''), 2, py.Id " +
+                "CASE WHEN IFNULL(py.WriteOff,0)=1 THEN 0 WHEN py.PartyType='C' THEN py.Amount ELSE -(CASE WHEN IFNULL(py.Currency,'SYP')='USD' THEN py.Amount*IFNULL(py.Rate,1) ELSE py.Amount END) END, IFNULL(u.Name,''), 2, py.Id " +
                 "FROM Payments py LEFT JOIN Customers c ON py.PartyType='C' AND c.Id=py.PartyId LEFT JOIN Suppliers sp ON py.PartyType='S' AND sp.Id=py.PartyId LEFT JOIN Users u ON u.Id=py.UserId WHERE py.Id>@p2 AND py.Id<=@p3 " +
-                "UNION ALL SELECT 'مصروف', x.Id, x.Date, IFNULL(x.Description,'') || CASE WHEN IFNULL(x.Category,'')<>'' THEN ' (' || x.Category || ')' ELSE '' END, x.Amount, -x.Amount, IFNULL(u.Name,''), 3, x.Id " +
+                "UNION ALL SELECT 'مصروف', x.Id, x.Date, IFNULL(x.Description,'') || CASE WHEN IFNULL(x.Category,'')<>'' THEN ' (' || x.Category || ')' ELSE '' END || CASE WHEN IFNULL(x.PaidBy,0)<>0 THEN ' — دفعه ' || IFNULL((SELECT Name FROM Partners WHERE Id=x.PaidBy),'شريك') || ' من جيبه' ELSE '' END, x.Amount, CASE WHEN IFNULL(x.PaidBy,0)=0 THEN -x.Amount ELSE 0 END, IFNULL(u.Name,''), 3, x.Id " +
                 "FROM Expenses x LEFT JOIN Users u ON u.Id=x.UserId WHERE x.Id>@p4 AND x.Id<=@p5 " +
                 "UNION ALL SELECT 'مرتجع مبيعات', rt.Id, substr(rt.Date,1,16), 'من الفاتورة ' || IFNULL(rt.SaleId,''), rt.Total, -IFNULL(rt.RefundCash,0), IFNULL(u.Name,''), 4, rt.Id " +
                 "FROM SaleReturns rt LEFT JOIN Users u ON u.Id=rt.UserId WHERE rt.Id>@p6 AND rt.Id<=@p7 " +
@@ -184,8 +184,13 @@ namespace ShopManager
                 "CASE WHEN IFNULL(prt.Currency,'SYP')='USD' THEN prt.Total*IFNULL(prt.Rate,1) ELSE prt.Total END, " +
                 "CASE WHEN IFNULL(prt.Currency,'SYP')='USD' THEN IFNULL(prt.RefundCash,0)*IFNULL(prt.Rate,1) ELSE IFNULL(prt.RefundCash,0) END, IFNULL(u.Name,''), 6, prt.Id " +
                 "FROM PurchaseReturns prt LEFT JOIN Users u ON u.Id=prt.UserId WHERE prt.Id>@p10 AND prt.Id<=@p11 " +
+                "UNION ALL SELECT 'حركة شريك', pmv.Id, substr(pmv.Date,1,16), IFNULL((SELECT Name FROM Partners WHERE Id=pmv.PartnerId),'') || ' — ' || " +
+                "CASE pmv.Kind WHEN 'capital_in' THEN 'إيداع رأس مال' WHEN 'withdraw' THEN 'سحب' WHEN 'loss_cover' THEN 'تغطية خسارة' ELSE pmv.Kind END, " +
+                Partners.SypExpr.Replace("Amount", "pmv.Amount").Replace("Currency", "pmv.Currency").Replace("Rate", "pmv.Rate") + ", " +
+                "(" + Partners.CashSign.Replace("Kind", "pmv.Kind") + ")*" + Partners.SypExpr.Replace("Amount", "pmv.Amount").Replace("Currency", "pmv.Currency").Replace("Rate", "pmv.Rate") + ", " +
+                "IFNULL(u.Name,''), 7, pmv.Id FROM PartnerMoves pmv LEFT JOIN Users u ON u.Id=pmv.UserId WHERE pmv.Cash=1 AND pmv.Id>@p12 AND pmv.Id<=@p13 " +
                 "ORDER BY K, O";
-            var t = Db.Query(sql, s[0], s[1], p[0], p[1], e[0], e[1], sr[0], sr[1], pu[0], pu[1], pr[0], pr[1]);
+            var t = Db.Query(sql, s[0], s[1], p[0], p[1], e[0], e[1], sr[0], sr[1], pu[0], pu[1], pr[0], pr[1], pm[0], pm[1]);
             t.PrimaryKey = new DataColumn[0];   // أعمدة الترتيب المساعدة قد تُعتبر مفتاحاً؛ نفكّه قبل الحذف
             t.Columns.Remove("K"); t.Columns.Remove("O");
             return t;

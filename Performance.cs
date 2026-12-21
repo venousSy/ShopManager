@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Globalization;
@@ -420,7 +420,7 @@ namespace ShopManager
             // دفعات الزبائن: لمن استلمها
             foreach (DataRow r in Db.Query(
                 "SELECT IFNULL(py.UserId,0) AS U, IFNULL(SUM(py.Amount),0) AS A FROM Payments py " +
-                "WHERE py.PartyType='C' AND py.Date>=@p0 AND py.Date<@p1 GROUP BY 1", from, to).Rows)
+                "WHERE py.PartyType='C' AND IFNULL(py.WriteOff,0)=0 AND py.Date>=@p0 AND py.Date<@p1 GROUP BY 1", from, to).Rows)
                 U(r["U"]).CustPay = Db.D(r["A"]);
 
             // الساعات (ساعة الحائط) لكل مستخدم

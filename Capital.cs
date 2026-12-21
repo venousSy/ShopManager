@@ -90,10 +90,10 @@ namespace ShopManager
             string wDay = all ? "1=1" : "substr(Date,1,10)>substr(@p0,1,10)";
             object p = from ?? "";
             double salesPaid = Db.D(Db.Scalar("SELECT IFNULL(SUM(Paid),0) FROM Sales WHERE " + w, p));
-            double payC = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE PartyType='C' AND " + w, p));
+            double payC = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE PartyType='C' AND IFNULL(WriteOff,0)=0 AND " + w, p));
             double purPaid = Db.D(Db.Scalar("SELECT IFNULL(SUM(PaidSYP),0) FROM Purchases WHERE " + w, p));
             double payS = Db.D(Db.Scalar("SELECT IFNULL(SUM(CASE WHEN IFNULL(Currency,'SYP')='USD' THEN Amount*IFNULL(Rate,1) ELSE Amount END),0) FROM Payments WHERE PartyType='S' AND " + w, p));
-            double exp = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Expenses WHERE " + wDay, p));
+            double exp = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Expenses WHERE IFNULL(PaidBy,0)=0 AND " + wDay, p));   // ما دفعه شريك من جيبه لم يخرج من الصندوق
             double retC = Db.D(Db.Scalar("SELECT IFNULL(SUM(RefundCash),0) FROM SaleReturns WHERE " + w, p));
             double retS = Db.D(Db.Scalar("SELECT IFNULL(SUM(CASE WHEN IFNULL(Currency,'SYP')='USD' THEN RefundCash*IFNULL(Rate,1) ELSE RefundCash END),0) FROM PurchaseReturns WHERE " + w, p));
             // إيداعات الشركاء النقدية وسحوباتهم من الصندوق
