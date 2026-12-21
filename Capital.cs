@@ -52,19 +52,26 @@ namespace ShopManager
 
             if (snap != null)
             {
-                f.CashBase = Db.D(snap["Cash"]);
-                f.CashFrom = Convert.ToString(snap["At"]);
-                // التقدير يبقى حتى يُثبَّت جرد كامل بعد اللقطة (فيصبح كل شيء في المخزون المعدود)
+                // التقدير يبقى حتى يُثبَّت جرد كامل بعد لقطة الاستلام (فيصبح كل شيء في المخزون المعدود)
                 bool fullAfter = Db.Scalar("SELECT 1 FROM StockCounts WHERE Status='done' AND Kind IN ('full','opening') AND ClosedAt>@p0 AND Id<>IFNULL(@p1,0)",
-                                           f.CashFrom, snap["CountId"] is DBNull ? null : snap["CountId"]) != null;
+                                           Convert.ToString(snap["At"]), snap["CountId"] is DBNull ? null : snap["CountId"]) != null;
                 f.Uncounted = fullAfter ? 0 : Db.D(snap["Uncounted"]);
+            }
+            // النقد: من آخر لقطة سارية (الاستلام أو آخر إقفال شهري) = نقدها المعدود + الحركات بعدها
+            DataRow last = LatestSnapshot();
+            long? expMark = null;
+            if (last != null)
+            {
+                f.CashBase = Db.D(last["Cash"]);
+                f.CashFrom = Convert.ToString(last["At"]);
+                if (!(last["ExpMark"] is DBNull)) expMark = Convert.ToInt64(last["ExpMark"]);
             }
             else
             {
                 f.CashBase = Db.Num(Db.Get("opening_cash", "0"));
                 f.CashFrom = "";
             }
-            f.Cash = f.CashBase + CashFlows(f.CashFrom);
+            f.Cash = f.CashBase + CashFlows(f.CashFrom, expMark);
 
             double salesRem = Db.D(Db.Scalar("SELECT IFNULL(SUM(Remaining),0) FROM Sales"));
             double payC = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE PartyType='C'"));
@@ -85,13 +92,14 @@ namespace ShopManager
         /// <summary>
         /// صافي النقد الداخل بعد لحظة (from، "" = منذ البداية): المقبوض من البيع ودفعات الزبائن ومرتجعات الشراء،
         /// ناقص المدفوع للمشتريات ودفعات الموردين والمصاريف ومرتجعات البيع النقدية.
-        /// المصاريف لها تاريخ بلا وقت: تُحسب ما بعد يوم اللقطة (مصاريف يوم الاستلام تُعدّ قبله).
+        /// المصاريف لها تاريخ بلا وقت: إن عُرف آخر رقم مصروف لحظة اللقطة (expMark) تُحسب ما بعده بالرقم،
+        /// وإلا ما بعد يوم اللقطة (لقطات قديمة).
         /// </summary>
-        public static double CashFlows(string from)
+        public static double CashFlows(string from, long? expMark = null)
         {
             bool all = string.IsNullOrEmpty(from);
             string w = all ? "1=1" : "Date>@p0";
-            string wDay = all ? "1=1" : "substr(Date,1,10)>substr(@p0,1,10)";
+            string wDay = all ? "1=1" : expMark.HasValue ? "Id>" + expMark.Value.ToString(Inv) : "substr(Date,1,10)>substr(@p0,1,10)";
             object p = from ?? "";
             double salesPaid = Db.D(Db.Scalar("SELECT IFNULL(SUM(Paid),0) FROM Sales WHERE " + w, p));
             double payC = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE PartyType='C' AND IFNULL(WriteOff,0)=0 AND " + w, p));
@@ -115,6 +123,30 @@ namespace ShopManager
             return t.Rows.Count == 0 ? null : t.Rows[0];
         }
 
+        /// <summary>آخر لقطة سارية من أي نوع (الاستلام أو إقفال شهري): منها يبدأ حساب النقد والفترة التالية. أو null.</summary>
+        public static DataRow LatestSnapshot()
+        {
+            var t = Db.Query("SELECT * FROM CapitalSnapshots WHERE IFNULL(Void,0)=0 ORDER BY At DESC, Id DESC LIMIT 1");
+            return t.Rows.Count == 0 ? null : t.Rows[0];
+        }
+
+        /// <summary>
+        /// يكتب لقطة (داخل معاملة): أرقام f الآن، مع النقد المعدود وتقدير البضاعة غير المجرودة. يعيد رقمها.
+        /// </summary>
+        internal static long InsertSnapshot(System.Data.SQLite.SQLiteConnection c, System.Data.SQLite.SQLiteTransaction tx, string kind, string at, CapitalFigures f,
+                                            double cashSyp, double cashUsd, double uncounted, int countId, string note)
+        {
+            double cash = Money.R(cashSyp + cashUsd * f.Rate);
+            double capital = Money.R(f.StockValue + uncounted + f.Assets + cash + f.CustDebt - f.SupDebt);
+            long expMark = Convert.ToInt64(Db.ScalarTx(c, tx, "SELECT IFNULL(MAX(Id),0) FROM Expenses"));
+            Db.ExecTx(c, tx, "INSERT INTO CapitalSnapshots(Kind,At,Rate,StockValue,StockItems,NoCostInStock,NegativeItems,Uncounted,Cash,CashSyp,CashUsd,CustDebt,SupUsd,SupSyp,SupDebt,Capital,CapitalUsd,CountId,Note,UserId,Void,Assets,ExpMark) " +
+                      "VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10,@p11,@p12,@p13,@p14,@p15,@p16,@p17,@p18,@p19,0,@p20,@p21)",
+                      kind, at, f.Rate, Money.R(f.StockValue), f.StockItems, f.NoCostInStock, f.NegativeItems, Money.R(uncounted), cash, Money.R(cashSyp), cashUsd,
+                      Money.R(f.CustDebt), Math.Round(f.SupUsd, 2), Money.R(f.SupSyp), Money.R(f.SupDebt), capital, Math.Round(capital / f.Rate, 2),
+                      countId == 0 ? (object)null : countId, note ?? "", Session.User?.Id, f.Assets, expMark);
+            return Db.LastId(c, tx);
+        }
+
         /// <summary>آخر جرد افتتاحي أو كامل مثبّت، أو 0.</summary>
         public static int LastBaseCount(out string closedAt)
         {
@@ -131,16 +163,16 @@ namespace ShopManager
             if (ActiveTakeover() != null) throw new InvalidOperationException("توجد لقطة استلام معتمدة. ألغها أولاً إن كانت خاطئة.");
             var f = Now();
             int countId = LastBaseCount(out _);
-            double cash = Money.R(cashSyp + cashUsd * f.Rate);
             string at = Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv);
-            double capital = Money.R(f.StockValue + uncounted + f.Assets + cash + f.CustDebt - f.SupDebt);
-            using (Audit.Scope("اعتماد لقطة الاستلام"))
-                Db.Exec("INSERT INTO CapitalSnapshots(Kind,At,Rate,StockValue,StockItems,NoCostInStock,NegativeItems,Uncounted,Cash,CashSyp,CashUsd,CustDebt,SupUsd,SupSyp,SupDebt,Capital,CapitalUsd,CountId,Note,UserId,Void,Assets) " +
-                        "VALUES('takeover',@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10,@p11,@p12,@p13,@p14,@p15,@p16,@p17,@p18,0,@p19)",
-                        at, f.Rate, Money.R(f.StockValue), f.StockItems, f.NoCostInStock, f.NegativeItems, Money.R(uncounted), cash, Money.R(cashSyp), cashUsd,
-                        Money.R(f.CustDebt), Math.Round(f.SupUsd, 2), Money.R(f.SupSyp), Money.R(f.SupDebt), capital, Math.Round(capital / f.Rate, 2),
-                        countId == 0 ? (object)null : countId, note ?? "", Session.User?.Id, f.Assets);
-            int id = Convert.ToInt32(Db.Scalar("SELECT MAX(Id) FROM CapitalSnapshots"));
+            int id;
+            using (var c = Db.Open())
+            using (var tx = c.BeginTransaction())
+            {
+                var tag = Audit.Tag(c, tx, "اعتماد لقطة الاستلام", false);
+                id = (int)InsertSnapshot(c, tx, Takeover, at, f, cashSyp, cashUsd, uncounted, countId, note);
+                tag.Close();
+                tx.Commit();
+            }
             Partners.SyncTakeover();     // رأس مال الاستلام يُسجَّل لصاحب رأس المال (إن أُضيف الشركاء)
             Partners.SyncAssets();       // أصول دفعها شريك من جيبه بعد اللقطة (لا شيء عادةً لحظة الاعتماد)
             return id;
@@ -149,6 +181,8 @@ namespace ShopManager
         /// <summary>إلغاء لقطة خاطئة (تبقى في السجل ملغاة مع السبب) لاعتماد غيرها.</summary>
         public static void VoidTakeover(int id, string reason)
         {
+            if (Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM Closings WHERE IFNULL(Void,0)=0")) > 0)
+                throw new InvalidOperationException("بعد لقطة الاستلام إقفالات شهرية معتمدة: تراجع عنها أولاً (من الأحدث) قبل إلغاء اللقطة.");
             using (Audit.Scope("إلغاء لقطة الاستلام رقم " + id))
             {
                 Db.Exec("UPDATE CapitalSnapshots SET Void=1, VoidReason=@p1, VoidAt=@p2, VoidBy=@p3 WHERE Id=@p0 AND IFNULL(Void,0)=0",

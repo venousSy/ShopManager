@@ -760,6 +760,14 @@ namespace ShopManager
             AddCol("PartnerMoves", "AssetId", "INTEGER");
             AddCol("CapitalSnapshots", "Assets", "REAL DEFAULT 0");
 
+            // الإقفال الشهري (Closing.cs): لقطة Kind='closing' بالنقد المعدود + سطر في Closings بالحساب والقرار، وحركات الشركاء بـ ClosingId.
+            // ExpMark: آخر رقم مصروف لحظة اللقطة (المصاريف بتاريخ بلا وقت، فتُفصل الفترات بالرقم لا بالتاريخ).
+            AddCol("CapitalSnapshots", "ExpMark", "INTEGER");
+            Exec("CREATE TABLE IF NOT EXISTS Closings(Id INTEGER PRIMARY KEY AUTOINCREMENT, Label TEXT NOT NULL, SnapshotId INTEGER NOT NULL, PrevSnapshotId INTEGER NOT NULL, " +
+                 "FromAt TEXT NOT NULL, ToAt TEXT NOT NULL, Rate REAL, StartUsd REAL, EndUsd REAL, GrowthUsd REAL, DepositsUsd REAL, WithdrawalsUsd REAL, ProfitUsd REAL, " +
+                 "CarriedInUsd REAL, DistributableUsd REAL, LossAction TEXT, CarryOutUsd REAL, AssetsSplitUsd REAL, CashComputed REAL, CashCounted REAL, " +
+                 "Note TEXT, UserId INTEGER, CreatedAt TEXT, Void INTEGER DEFAULT 0, VoidReason TEXT)");
+
             // اختصارات فاتورة البيع (رصيد، بذر، عرق بلدي بأحجامه): أول تشغيل فقط
             QuickKeys.Seed();
 

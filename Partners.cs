@@ -15,7 +15,7 @@ namespace ShopManager
     /// </summary>
     public static class Partners
     {
-        public const string CapitalIn = "capital_in", Withdraw = "withdraw", Share = "share", LossShare = "loss_share", LossCover = "loss_cover", Reimburse = "reimburse";
+        public const string CapitalIn = "capital_in", Withdraw = "withdraw", Share = "share", LossShare = "loss_share", LossCover = "loss_cover", Reimburse = "reimburse", Reinvest = "reinvest";
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
         public static string KindName(string k)
@@ -28,12 +28,13 @@ namespace ShopManager
                 case LossShare: return "نصيب خسارة شهر";
                 case LossCover: return "تغطية خسارة";
                 case Reimburse: return "مصروف دفعه من جيبه";
+                case Reinvest: return "أرباح تحوّلت لرأس مال (أصول)";
                 default: return k;
             }
         }
 
         /// <summary>أثر الحركة على حساب الأرباح (+1 له، −1 عليه، 0 لا تخصّه).</summary>
-        public const string ProfitSign = "CASE Kind WHEN 'share' THEN 1 WHEN 'loss_cover' THEN 1 WHEN 'reimburse' THEN 1 WHEN 'withdraw' THEN -1 WHEN 'loss_share' THEN -1 ELSE 0 END";
+        public const string ProfitSign = "CASE Kind WHEN 'share' THEN 1 WHEN 'loss_cover' THEN 1 WHEN 'reimburse' THEN 1 WHEN 'withdraw' THEN -1 WHEN 'loss_share' THEN -1 WHEN 'reinvest' THEN -1 ELSE 0 END";
         /// <summary>أثر الحركة على الصندوق (+ دخل، − خرج) لما Cash=1.</summary>
         public const string CashSign = "CASE Kind WHEN 'capital_in' THEN 1 WHEN 'loss_cover' THEN 1 WHEN 'withdraw' THEN -1 ELSE 0 END";
         /// <summary>المبلغ بالليرة كما دخل/خرج (الدولار بسعر يومه).</summary>
@@ -42,7 +43,7 @@ namespace ShopManager
         public static DataTable List(bool activeOnly)
         {
             return Db.Query("SELECT p.Id + 0 AS Id, p.Name, p.ProfitPct, p.OwnsCapital, p.LinkedUserId, p.Active, IFNULL(p.Note,'') AS Note, " +
-                            "IFNULL((SELECT SUM(AmountUsd) FROM PartnerMoves m WHERE m.PartnerId=p.Id AND m.Kind='capital_in'),0) AS CapitalUsd, " +
+                            "IFNULL((SELECT SUM(AmountUsd) FROM PartnerMoves m WHERE m.PartnerId=p.Id AND m.Kind IN ('capital_in','reinvest')),0) AS CapitalUsd, " +
                             "IFNULL((SELECT SUM(AmountUsd*(" + ProfitSign + ")) FROM PartnerMoves m WHERE m.PartnerId=p.Id),0) AS ProfitUsd, " +
                             "IFNULL((SELECT Name FROM Users u WHERE u.Id=p.LinkedUserId),'') AS UserName " +
                             "FROM Partners p" + (activeOnly ? " WHERE p.Active=1" : "") + " ORDER BY p.OwnsCapital DESC, p.Id");
@@ -173,7 +174,7 @@ namespace ShopManager
         /// </summary>
         public static int AddMove(int partnerId, string kind, double amount, string currency, double rate, bool cash, string note)
         {
-            if (kind != CapitalIn && kind != Withdraw) throw new InvalidOperationException("هذه الحركة تُسجَّل من الإقفال الشهري.");
+            if (kind != CapitalIn && kind != Withdraw && kind != LossCover) throw new InvalidOperationException("هذه الحركة تُسجَّل من الإقفال الشهري.");
             if (amount <= 0) throw new InvalidOperationException("اكتب مبلغاً أكبر من صفر.");
             if (rate <= 0) throw new InvalidOperationException("سعر الصرف غير صحيح.");
             currency = currency == "SYP" ? "SYP" : "USD";
@@ -201,7 +202,7 @@ namespace ShopManager
             string k = Convert.ToString(t.Rows[0]["Kind"]);
             if (!(t.Rows[0]["AssetId"] is DBNull))
                 throw new InvalidOperationException("هذا الإيداع من أصل ثابت دفعه الشريك من جيبه: عدّله أو احذفه من شاشة الأصول الثابتة.");
-            if ((k != CapitalIn && k != Withdraw) || !(t.Rows[0]["SnapshotId"] is DBNull) || !(t.Rows[0]["ClosingId"] is DBNull))
+            if ((k != CapitalIn && k != Withdraw && k != LossCover) || !(t.Rows[0]["SnapshotId"] is DBNull) || !(t.Rows[0]["ClosingId"] is DBNull))
                 throw new InvalidOperationException("هذه الحركة من لقطة الاستلام أو الإقفال الشهري، ولا تُحذف من هنا.");
             using (Audit.Scope("حذف حركة شريك رقم " + moveId))
                 Db.Exec("DELETE FROM PartnerMoves WHERE Id=@p0", moveId);
@@ -211,7 +212,7 @@ namespace ShopManager
         public static DataTable Statement(int partnerId)
         {
             var t = Db.Query("SELECT Id + 0 AS Id, substr(Date,1,16) AS Date, Kind, IFNULL(Note,'') AS Note, Amount, IFNULL(Currency,'USD') AS Currency, Rate, Cash, AmountUsd, " +
-                             "CASE WHEN Kind='capital_in' THEN AmountUsd ELSE NULL END AS CapUsd, " +
+                             "CASE WHEN Kind IN ('capital_in','reinvest') THEN AmountUsd ELSE NULL END AS CapUsd, " +
                              "CASE WHEN (" + ProfitSign + ")<>0 THEN AmountUsd*(" + ProfitSign + ") ELSE NULL END AS ProfitUsd, " +
                              "IFNULL((SELECT Name FROM Users u WHERE u.Id=PartnerMoves.UserId),'') AS Who, SnapshotId, ClosingId " +
                              "FROM PartnerMoves WHERE PartnerId=@p0 ORDER BY Date, Id", partnerId);
@@ -274,6 +275,7 @@ namespace ShopManager
             Btn("تعديل الشريك", () => EditPartner(false));
             Btn("إيداع رأس مال...", () => RecordMove(Partners.CapitalIn), Color.FromArgb(214, 238, 214));
             Btn("سحب (أرباح أو مستحقات)...", () => RecordMove(Partners.Withdraw), Color.FromArgb(250, 236, 205));
+            Btn("تغطية خسارة (إيداع)...", () => RecordMove(Partners.LossCover), Color.FromArgb(225, 232, 250));
             Btn("حذف الحركة المحددة", DeleteMove, Color.FromArgb(245, 215, 215));
 
             var note = new Label
@@ -452,7 +454,7 @@ namespace ShopManager
                 var cmbCur = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100 };
                 cmbCur.Items.AddRange(new object[] { "$", "ل.س" }); cmbCur.SelectedIndex = 0;
                 var txtRate = new TextBox { Width = 100, Text = Db.Rate.ToString("0.##", Inv) };
-                var chkCash = new CheckBox { Text = kind == Partners.Withdraw ? "خرج من صندوق المحل" : "دخل إلى صندوق المحل", AutoSize = true, Checked = true };
+                var chkCash = new CheckBox { Text = kind == Partners.Withdraw ? "خرج من صندوق المحل" : "دخل إلى صندوق المحل", Enabled = kind != Partners.LossCover, AutoSize = true, Checked = true };
                 var txtNote = new TextBox { Dock = DockStyle.Fill };
                 var lblUsd = new Label { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(4, 8, 4, 0) };
                 void Calc()

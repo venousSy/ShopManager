@@ -70,6 +70,7 @@ namespace ShopManager
             { "RecurringExpenses", "{R}.Description" },
             { "StockLosses", "{R}.Name" },
             { "FixedAssets", "{R}.Name" },
+            { "Closings", "'إقفال ' || {R}.Label" },
         };
 
         /// <summary>جداول يُضاف لها عمود "أضافه" (UserId). الفواتير والدفعات والمصاريف والورديات أُضيف لها سابقاً في Db.Init.</summary>
