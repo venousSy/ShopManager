@@ -115,7 +115,7 @@ namespace ShopManager
             Controls.Add(grid);   // قبل DataSource: الأعمدة لا تُنشأ والجدول بلا نافذة أم
             string note = "";
             DataTable t;
-            if (ranges.Count > 0) t = Moves(ranges);
+            if (ranges.Count > 0) t = Moves(ranges, Convert.ToString(sh["StartAt"]), Convert.ToString(sh["EndAt"]));
             else
             {
                 // وردية قديمة قبل حفظ النطاقات: نعرض فواتير البيع بحسب الوقت فقط
@@ -161,7 +161,7 @@ namespace ShopManager
         }
 
         /// <summary>كل حركات الوردية في جدول واحد. مجموع "أثرها على الصندوق" = المتوقع بالصندوق.</summary>
-        internal static DataTable Moves(Dictionary<string, long[]> r)
+        internal static DataTable Moves(Dictionary<string, long[]> r, string from = null, string to = null)
         {
             Func<string, long[]> R = t => r.ContainsKey(t) ? r[t] : new long[] { 0, 0 };
             long[] s = R("Sales"), p = R("Payments"), e = R("Expenses"), sr = R("SaleReturns"), pu = R("Purchases"), pr = R("PurchaseReturns"), pm = R("PartnerMoves");
@@ -189,8 +189,18 @@ namespace ShopManager
                 Partners.SypExpr.Replace("Amount", "pmv.Amount").Replace("Currency", "pmv.Currency").Replace("Rate", "pmv.Rate") + ", " +
                 "(" + Partners.CashSign.Replace("Kind", "pmv.Kind") + ")*" + Partners.SypExpr.Replace("Amount", "pmv.Amount").Replace("Currency", "pmv.Currency").Replace("Rate", "pmv.Rate") + ", " +
                 "IFNULL(u.Name,''), 7, pmv.Id FROM PartnerMoves pmv LEFT JOIN Users u ON u.Id=pmv.UserId WHERE pmv.Cash=1 AND pmv.Id>@p12 AND pmv.Id<=@p13 " +
+                // الأصول الثابتة: الشراء بالأرقام؛ البيع تحديث على سطر قديم فيُعرف بوقته داخل الوردية (إن عُرف وقتها)
+                "UNION ALL SELECT 'أصل ثابت', fa.Id, substr(fa.Date,1,16), fa.Name || CASE WHEN fa.PaidBy=0 THEN '' WHEN fa.PaidBy=-1 THEN ' — موجود قبل الاستلام' " +
+                "ELSE ' — دفعه ' || IFNULL((SELECT Name FROM Partners WHERE Id=fa.PaidBy),'شريك') || ' من جيبه' END, " +
+                Assets.SypExpr.Replace("Amount", "fa.Amount").Replace("Currency", "fa.Currency").Replace("Rate", "fa.Rate") + ", " +
+                "CASE WHEN fa.PaidBy=0 THEN -" + Assets.SypExpr.Replace("Amount", "fa.Amount").Replace("Currency", "fa.Currency").Replace("Rate", "fa.Rate") + " ELSE 0 END, " +
+                "IFNULL(u.Name,''), 8, fa.Id FROM FixedAssets fa LEFT JOIN Users u ON u.Id=fa.UserId WHERE fa.Id>@p14 AND fa.Id<=@p15 " +
+                "UNION ALL SELECT 'بيع أصل ثابت', fa.Id, substr(fa.DisposedAt,1,16), fa.Name || CASE WHEN IFNULL(fa.DisposeNote,'')<>'' THEN ' — ' || fa.DisposeNote ELSE '' END, " +
+                "IFNULL(fa.DisposeSyp,0), IFNULL(fa.DisposeSyp,0), '', 9, fa.Id FROM FixedAssets fa WHERE IFNULL(fa.DisposeSyp,0)>0 AND fa.DisposedAt>=@p16 AND fa.DisposedAt<=@p17 " +
                 "ORDER BY K, O";
-            var t = Db.Query(sql, s[0], s[1], p[0], p[1], e[0], e[1], sr[0], sr[1], pu[0], pu[1], pr[0], pr[1], pm[0], pm[1]);
+            long[] fa = R("FixedAssets");
+            var t = Db.Query(sql, s[0], s[1], p[0], p[1], e[0], e[1], sr[0], sr[1], pu[0], pu[1], pr[0], pr[1], pm[0], pm[1], fa[0], fa[1],
+                             from ?? "9999", to ?? "0000");
             t.PrimaryKey = new DataColumn[0];   // أعمدة الترتيب المساعدة قد تُعتبر مفتاحاً؛ نفكّه قبل الحذف
             t.Columns.Remove("K"); t.Columns.Remove("O");
             return t;

@@ -752,6 +752,14 @@ namespace ShopManager
                  "Qty REAL NOT NULL, UnitCost REAL NOT NULL DEFAULT 0, Reason TEXT NOT NULL, Note TEXT, UserId INTEGER)");
             Exec("CREATE INDEX IF NOT EXISTS ix_stocklosses_date ON StockLosses(Date)");
 
+            // الأصول الثابتة (Assets.cs): رفوف ومعدات تُضاف لرأس المال بسعر شرائها بالدولار، لا مصروفاً.
+            // PaidBy: 0 = الصندوق، رقم شريك = من جيبه (إيداع رأس مال باسمه)، -1 = موجود قبل الاستلام. Status: active / sold / written_off.
+            Exec("CREATE TABLE IF NOT EXISTS FixedAssets(Id INTEGER PRIMARY KEY AUTOINCREMENT, Date TEXT NOT NULL, Name TEXT NOT NULL, Qty REAL NOT NULL DEFAULT 1, " +
+                 "Amount REAL NOT NULL, Currency TEXT NOT NULL DEFAULT 'SYP', Rate REAL NOT NULL, AmountUsd REAL NOT NULL, PaidBy INTEGER NOT NULL DEFAULT 0, Note TEXT, UserId INTEGER, " +
+                 "Status TEXT NOT NULL DEFAULT 'active', DisposedAt TEXT, DisposeSyp REAL, DisposeRate REAL, DisposeNote TEXT, ClosingId INTEGER)");
+            AddCol("PartnerMoves", "AssetId", "INTEGER");
+            AddCol("CapitalSnapshots", "Assets", "REAL DEFAULT 0");
+
             // اختصارات فاتورة البيع (رصيد، بذر، عرق بلدي بأحجامه): أول تشغيل فقط
             QuickKeys.Seed();
 

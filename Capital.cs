@@ -23,9 +23,11 @@ namespace ShopManager
         public string CashFrom;         // منذ متى تُحسب الحركات ("" = منذ البداية)
         public double CustDebt;         // ديون الزبائن (لنا)
         public double FrozenDebt;       // منها مجمّدة
+        public double Assets;           // الأصول الثابتة القائمة (رفوف ومعدات) بسعر شرائها بالدولار × سعر اليوم
+        public long AssetCount;
         public double SupUsd, SupSyp;   // ديون الموردين (علينا)
         public double SupDebt { get { return SupUsd * Rate + SupSyp; } }
-        public double Capital { get { return StockValue + Uncounted + Cash + CustDebt - SupDebt; } }
+        public double Capital { get { return StockValue + Uncounted + Assets + Cash + CustDebt - SupDebt; } }
         public double CapitalUsd { get { return Rate > 0 ? Capital / Rate : 0; } }
     }
 
@@ -45,6 +47,8 @@ namespace ShopManager
             f.StockItems = Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM Products WHERE Stock>0"));
             f.NoCostInStock = Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM Products WHERE Stock>0 AND IFNULL(CostPrice,0)=0"));
             f.NegativeItems = Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM Products WHERE Stock<0 AND IFNULL(OpenPrice,0)=0"));
+            f.Assets = Money.R(ShopManager.Assets.ValueUsd() * f.Rate);
+            f.AssetCount = ShopManager.Assets.Count();
 
             if (snap != null)
             {
@@ -98,7 +102,9 @@ namespace ShopManager
             double retS = Db.D(Db.Scalar("SELECT IFNULL(SUM(CASE WHEN IFNULL(Currency,'SYP')='USD' THEN RefundCash*IFNULL(Rate,1) ELSE RefundCash END),0) FROM PurchaseReturns WHERE " + w, p));
             // إيداعات الشركاء النقدية وسحوباتهم من الصندوق
             double partners = Partners.CashAfter(from);
-            return salesPaid + payC - purPaid - payS - exp - retC + retS + partners;
+            // شراء الأصول الثابتة من الصندوق (−) وثمن بيعها (+)
+            double assets = Assets.CashAfter(from);
+            return salesPaid + payC - purPaid - payS - exp - retC + retS + partners + assets;
         }
 
         // ---------------- لقطة الاستلام ----------------
@@ -127,15 +133,16 @@ namespace ShopManager
             int countId = LastBaseCount(out _);
             double cash = Money.R(cashSyp + cashUsd * f.Rate);
             string at = Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv);
-            double capital = Money.R(f.StockValue + uncounted + cash + f.CustDebt - f.SupDebt);
+            double capital = Money.R(f.StockValue + uncounted + f.Assets + cash + f.CustDebt - f.SupDebt);
             using (Audit.Scope("اعتماد لقطة الاستلام"))
-                Db.Exec("INSERT INTO CapitalSnapshots(Kind,At,Rate,StockValue,StockItems,NoCostInStock,NegativeItems,Uncounted,Cash,CashSyp,CashUsd,CustDebt,SupUsd,SupSyp,SupDebt,Capital,CapitalUsd,CountId,Note,UserId,Void) " +
-                        "VALUES('takeover',@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10,@p11,@p12,@p13,@p14,@p15,@p16,@p17,@p18,0)",
+                Db.Exec("INSERT INTO CapitalSnapshots(Kind,At,Rate,StockValue,StockItems,NoCostInStock,NegativeItems,Uncounted,Cash,CashSyp,CashUsd,CustDebt,SupUsd,SupSyp,SupDebt,Capital,CapitalUsd,CountId,Note,UserId,Void,Assets) " +
+                        "VALUES('takeover',@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10,@p11,@p12,@p13,@p14,@p15,@p16,@p17,@p18,0,@p19)",
                         at, f.Rate, Money.R(f.StockValue), f.StockItems, f.NoCostInStock, f.NegativeItems, Money.R(uncounted), cash, Money.R(cashSyp), cashUsd,
                         Money.R(f.CustDebt), Math.Round(f.SupUsd, 2), Money.R(f.SupSyp), Money.R(f.SupDebt), capital, Math.Round(capital / f.Rate, 2),
-                        countId == 0 ? (object)null : countId, note ?? "", Session.User?.Id);
+                        countId == 0 ? (object)null : countId, note ?? "", Session.User?.Id, f.Assets);
             int id = Convert.ToInt32(Db.Scalar("SELECT MAX(Id) FROM CapitalSnapshots"));
             Partners.SyncTakeover();     // رأس مال الاستلام يُسجَّل لصاحب رأس المال (إن أُضيف الشركاء)
+            Partners.SyncAssets();       // أصول دفعها شريك من جيبه بعد اللقطة (لا شيء عادةً لحظة الاعتماد)
             return id;
         }
 
@@ -148,6 +155,7 @@ namespace ShopManager
                         id, reason ?? "", Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv), Session.User?.Id);
                 Partners.DropTakeover(id);
             }
+            Partners.SyncAssets();
         }
     }
 
@@ -246,10 +254,11 @@ namespace ShopManager
                 if (f.NoCostInStock > 0) t.Rows.Add("   ⚠ أصناف في المخزون بلا سعر شراء (قيمتها 0 هنا)", f.NoCostInStock.ToString(), "");
                 if (f.NegativeItems > 0) t.Rows.Add("   ⚠ أصناف مخزونها سالب (لا تُحسب)", f.NegativeItems.ToString(), "");
                 t.Rows.Add("بضاعة غير مجرودة (تقدير متفق عليه)", M(unc), "");
+                t.Rows.Add("الأصول الثابتة (" + f.AssetCount + "، بسعر الشراء)", M(f.Assets), "");
                 t.Rows.Add("النقد المعدود", M(cash) + (cashUsd != 0 ? "  (" + U(cashUsd) + " بسعر " + f.Rate.ToString("0.##", Inv) + ")" : ""), "");
                 t.Rows.Add("ديون الزبائن (لنا)", M(f.CustDebt), "");
                 t.Rows.Add("ديون الموردين (علينا)", M(f.SupDebt) + (f.SupUsd != 0 ? "  (منها " + U(f.SupUsd) + ")" : ""), "");
-                double cap = f.StockValue + unc + cash + f.CustDebt - f.SupDebt;
+                double cap = f.StockValue + unc + f.Assets + cash + f.CustDebt - f.SupDebt;
                 t.Rows.Add("رأس المال عند الاستلام", M(cap), "");
                 t.Rows.Add("بالدولار (سعر الصرف " + f.Rate.ToString("0.##", Inv) + ")", U(cap / f.Rate), "");
             }
@@ -261,6 +270,7 @@ namespace ShopManager
                 t.Rows.Add("سعر الصرف", rate.ToString("0.##", Inv), f.Rate.ToString("0.##", Inv));
                 t.Rows.Add("البضاعة بسعر الشراء", M(Db.D(s["StockValue"])) + " (" + s["StockItems"] + " صنف)", M(f.StockValue) + " (" + f.StockItems + " صنف)");
                 t.Rows.Add("بضاعة غير مجرودة (تقدير)", M(Db.D(s["Uncounted"])), M(f.Uncounted) + (Db.D(s["Uncounted"]) > 0 && f.Uncounted == 0 ? " (دخلت في جرد كامل لاحق)" : ""));
+                t.Rows.Add("الأصول الثابتة (رفوف ومعدات)", M(Db.D(s["Assets"])), M(f.Assets) + " (" + f.AssetCount + ")");
                 t.Rows.Add("النقد", M(Db.D(s["Cash"])) + (Db.D(s["CashUsd"]) != 0 ? " (منه " + U(Db.D(s["CashUsd"])) + ")" : ""), M(f.Cash) + " (محسوب)");
                 t.Rows.Add("ديون الزبائن (لنا)", M(Db.D(s["CustDebt"])), M(f.CustDebt));
                 t.Rows.Add("ديون الموردين (علينا)", M(Db.D(s["SupDebt"])), M(f.SupDebt));
@@ -290,7 +300,7 @@ namespace ShopManager
             if (Capital.LastBaseCount(out _) == 0 && unc == 0 &&
                 !UI.Confirm(this, "لم يُعمل جرد افتتاحي أو كامل، ولم يُكتب تقدير للبضاعة غير المجرودة.\nقيمة البضاعة من المخزون الحالي في البرنامج (وفيه أصناف سالبة).\nالاعتماد على أي حال؟")) return;
             var f = Capital.Now();
-            double cap = f.StockValue + unc + cashSyp + cashUsd * f.Rate + f.CustDebt - f.SupDebt;
+            double cap = f.StockValue + unc + f.Assets + cashSyp + cashUsd * f.Rate + f.CustDebt - f.SupDebt;
             if (!UI.Confirm(this, "اعتماد لقطة الاستلام؟\n\nرأس المال عند الاستلام: " + M(cap) + " (" + U(cap / f.Rate) + ")\n\n" +
                                   "هي نقطة الصفر للشراكة، ولا تُعدَّل بعد الاعتماد (يمكن إلغاؤها فقط مع ذكر السبب).")) return;
             try

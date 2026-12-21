@@ -137,6 +137,30 @@ namespace ShopManager
             }
         }
 
+        /// <summary>
+        /// الأصول الثابتة التي دفعها شريك من جيبه بعد لقطة الاستلام = إيداع رأس مال باسمه (Cash=0، AssetId). قبل اللقطة لا حركة:
+        /// الأصل داخل رأس مال الاستلام. تُطابَق مع الأصول بعد كل حفظ، وبعد اعتماد اللقطة أو إلغائها. لا تكتب شيئاً إن كانت متطابقة.
+        /// </summary>
+        public static void SyncAssets()
+        {
+            DataRow s = Capital.ActiveTakeover();
+            string at = s == null ? "9999" : Convert.ToString(s["At"]);   // بلا لقطة: لا أصل مؤهَّل
+            const string Ok = "a.PaidBy=m.PartnerId AND a.PaidBy>0 AND a.Date>@p0";
+            string stale = "FROM PartnerMoves m WHERE m.AssetId IS NOT NULL AND NOT EXISTS (SELECT 1 FROM FixedAssets a WHERE a.Id=m.AssetId AND " + Ok + ")";
+            string changed = "FROM PartnerMoves m JOIN FixedAssets a ON a.Id=m.AssetId AND " + Ok + " WHERE m.AmountUsd<>a.AmountUsd OR IFNULL(m.Amount,0)<>a.Amount OR IFNULL(m.Currency,'')<>a.Currency OR IFNULL(m.Rate,0)<>a.Rate OR m.Date<>a.Date";
+            string missing = "FROM FixedAssets a WHERE a.PaidBy>0 AND a.Date>@p0 AND EXISTS (SELECT 1 FROM Partners p WHERE p.Id=a.PaidBy) " +
+                             "AND NOT EXISTS (SELECT 1 FROM PartnerMoves m WHERE m.AssetId=a.Id AND m.PartnerId=a.PaidBy)";
+            if (Convert.ToInt64(Db.Scalar("SELECT (SELECT COUNT(*) " + stale + ") + (SELECT COUNT(*) " + changed + ") + (SELECT COUNT(*) " + missing + ")", at)) == 0) return;
+            using (Audit.Scope("أصول ثابتة دفعها الشركاء من جيبهم"))
+            {
+                Db.Exec("DELETE FROM PartnerMoves WHERE Id IN (SELECT m.Id " + stale + ")", at);
+                foreach (var col in new[] { "AmountUsd", "Amount", "Currency", "Rate", "Date" })
+                    Db.Exec("UPDATE PartnerMoves SET " + col + "=(SELECT a." + col + " FROM FixedAssets a WHERE a.Id=PartnerMoves.AssetId) WHERE Id IN (SELECT m.Id " + changed + ")", at);
+                Db.Exec("INSERT INTO PartnerMoves(Date,PartnerId,Kind,AmountUsd,Amount,Currency,Rate,Cash,AssetId,Note,UserId) " +
+                        "SELECT a.Date, a.PaidBy, 'capital_in', a.AmountUsd, a.Amount, a.Currency, a.Rate, 0, a.Id, 'أصل ثابت: ' || a.Name, @p1 " + missing, at, Session.User?.Id);
+            }
+        }
+
         /// <summary>عند إلغاء لقطة الاستلام: يُحذف إيداعها (يبقى في سجل التعديلات).</summary>
         public static void DropTakeover(int snapshotId)
         {
@@ -172,9 +196,11 @@ namespace ShopManager
         /// <summary>حذف حركة يدوية خاطئة (إيداع أو سحب)، وتبقى في سجل التعديلات. حركات الإقفال ولقطة الاستلام لا تُحذف من هنا.</summary>
         public static void DeleteMove(int moveId)
         {
-            var t = Db.Query("SELECT Kind, SnapshotId, ClosingId FROM PartnerMoves WHERE Id=@p0", moveId);
+            var t = Db.Query("SELECT Kind, SnapshotId, ClosingId, AssetId FROM PartnerMoves WHERE Id=@p0", moveId);
             if (t.Rows.Count == 0) return;
             string k = Convert.ToString(t.Rows[0]["Kind"]);
+            if (!(t.Rows[0]["AssetId"] is DBNull))
+                throw new InvalidOperationException("هذا الإيداع من أصل ثابت دفعه الشريك من جيبه: عدّله أو احذفه من شاشة الأصول الثابتة.");
             if ((k != CapitalIn && k != Withdraw) || !(t.Rows[0]["SnapshotId"] is DBNull) || !(t.Rows[0]["ClosingId"] is DBNull))
                 throw new InvalidOperationException("هذه الحركة من لقطة الاستلام أو الإقفال الشهري، ولا تُحذف من هنا.");
             using (Audit.Scope("حذف حركة شريك رقم " + moveId))
@@ -264,7 +290,7 @@ namespace ShopManager
             Controls.Add(bar);
 
             if (!canEdit) Status("للعرض فقط: التعديل يحتاج صلاحية (حسابات الشركاء).", true);
-            if (canEdit) Partners.SyncExpenses();
+            if (canEdit) { Partners.SyncExpenses(); Partners.SyncAssets(); }
             if (canEdit && Partners.SyncTakeover()) Status("✓ سُجّل رأس مال لقطة الاستلام لصاحب رأس المال.", false);
             Reload();
         }

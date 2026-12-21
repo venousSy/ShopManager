@@ -69,6 +69,7 @@ namespace ShopManager
             { "PartnerMoves", "(SELECT Name FROM Partners WHERE Id={R}.PartnerId)" },
             { "RecurringExpenses", "{R}.Description" },
             { "StockLosses", "{R}.Name" },
+            { "FixedAssets", "{R}.Name" },
         };
 
         /// <summary>جداول يُضاف لها عمود "أضافه" (UserId). الفواتير والدفعات والمصاريف والورديات أُضيف لها سابقاً في Db.Init.</summary>

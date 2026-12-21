@@ -65,7 +65,9 @@ namespace ShopManager
             Stocktake.PeriodDiffs(d1, d2, out double countShort, out double countSurplus, out double countNegFix);
             // التالف والديون المعدومة (Losses.cs). الهدايا داخلة أصلاً في تكلفة المباع: سطر للعرض فقط
             Losses.PeriodTotals(d1, d2, out double damages, out double badDebts, out double gifts);
-            double netProfit = gross - expenses - countShort + countSurplus - damages - badDebts;
+            // الأصول الثابتة: شراؤها ليس مصروفاً (سطر للعرض)؛ خسارة بيعها أو شطبها تُخصم في شهر البيع
+            double assetLoss = Assets.PeriodDisposalLoss(d1, d2), assetBought = Assets.PeriodBought(d1, d2);
+            double netProfit = gross - expenses - countShort + countSurplus - damages - badDebts - assetLoss;
 
             // ---- رأس المال (حتى الآن): الحساب في Capital.cs ----
             var cf = Capital.Now();
@@ -94,10 +96,12 @@ namespace ShopManager
                 t.Rows.Add("    " + er["C"], Fmt(Db.D(er["A"])) + " ل.س");
             if (damages != 0) t.Rows.Add("التالف ومنتهي الصلاحية (بسعر الشراء)", Fmt(damages) + " ل.س");
             if (badDebts != 0) t.Rows.Add("ديون معدومة مشطوبة", Fmt(badDebts) + " ل.س");
+            if (Math.Abs(assetLoss) >= 0.5) t.Rows.Add(assetLoss > 0 ? "خسارة بيع أو شطب أصول ثابتة" : "ربح بيع أصول ثابتة (يُضاف)", Fmt(Math.Abs(assetLoss)) + " ل.س");
             if (countShort != 0) t.Rows.Add("نقص الجرد (بسعر الشراء)", Fmt(countShort) + " ل.س");
             if (countSurplus != 0) t.Rows.Add("زيادة الجرد (بسعر الشراء)", Fmt(countSurplus) + " ل.س");
             if (countNegFix != 0) t.Rows.Add("تصحيح أرصدة سالبة بالجرد (مشتريات لم تُسجَّل، لا يدخل في الربح)", Fmt(countNegFix) + " ل.س");
             t.Rows.Add("صافي الربح", Fmt(netProfit) + " ل.س");
+            if (assetBought > 0) t.Rows.Add("شراء أصول ثابتة في الفترة (رفوف ومعدات: تُضاف لرأس المال، لا تُخصم من الربح)", Fmt(assetBought) + " ل.س");
             t.Rows.Add("هامش صافي الربح", revenue > 0 ? (netProfit / revenue * 100).ToString("0.#") + " %" : "-");
 
             if (snap != null)
@@ -123,6 +127,7 @@ namespace ShopManager
             t.Rows.Add("قيمة المخزون الحالي بسعر الشراء (" + cf.StockItems + " صنف)", Fmt(cf.StockValue) + " ل.س");
             if (cf.NegativeItems > 0) t.Rows.Add("   ⚠ أصناف مخزونها سالب (لا تُحسب، صحّحها بالجرد)", cf.NegativeItems.ToString());
             if (cf.NoCostInStock > 0) t.Rows.Add("   ⚠ أصناف في المخزون بلا سعر شراء (قيمتها 0)", cf.NoCostInStock.ToString());
+            if (cf.AssetCount > 0) t.Rows.Add("الأصول الثابتة (" + cf.AssetCount + "، بسعر الشراء بالدولار)", Fmt(cf.Assets) + " ل.س");
             if (cf.Uncounted > 0) t.Rows.Add("بضاعة غير مجرودة (تقدير لقطة الاستلام، حتى أول جرد كامل)", Fmt(cf.Uncounted) + " ل.س");
             t.Rows.Add("النقد في الصندوق (محسوب" + (snap != null ? " من نقد الاستلام" : "") + ")", Fmt(cf.Cash) + " ل.س");
             t.Rows.Add("ديون الزبائن (لنا)", Fmt(cf.CustDebt) + " ل.س");
@@ -134,7 +139,7 @@ namespace ShopManager
             t.Rows.Add("رأس المال الحالي بالدولار (سعر الصرف " + cf.Rate.ToString("0.##", CultureInfo.InvariantCulture) + ")", cf.CapitalUsd.ToString("#,0.##", CultureInfo.InvariantCulture) + " $");
             t.Rows.Add(snap != null ? "النمو منذ الاستلام" : "النمو (الحالي − المبدئي)", Fmt(cf.Capital - openCap) + " ل.س" +
                        (snap != null ? "   |   " + (cf.CapitalUsd - Db.D(snap["CapitalUsd"])).ToString("+#,0.##;-#,0.##;0", CultureInfo.InvariantCulture) + " $" : ""));
-            t.Rows.Add("رأس المال الحالي = المخزون + النقد + ديون الزبائن − ديون الموردين (الدولار بسعر الصرف الحالي). النقد يُحسب من " +
+            t.Rows.Add("رأس المال الحالي = المخزون + الأصول الثابتة + النقد + ديون الزبائن − ديون الموردين (الدولار بسعر الصرف الحالي). النقد يُحسب من " +
                        (snap != null ? "النقد المعدود عند الاستلام" : "الرصيد الافتتاحي") + " والحركات المسجّلة بعده فقط. المخزون بسعر الشراء الأخير.", "");
             grid.DataSource = t;
             UI.Col(grid, 0).FillWeight = 70;

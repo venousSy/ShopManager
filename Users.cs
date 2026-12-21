@@ -14,7 +14,7 @@ namespace ShopManager
         public const string Admin = "admin", Sell = "sell", Discount = "discount", EditInvoices = "edit_invoices",
             SaleReturns = "sale_returns", Payments = "payments", Purchases = "purchases", PurchaseReturns = "purchase_returns",
             Expenses = "expenses", Products = "products", Parties = "parties", Profits = "profits", Audit = "audit", Reports = "reports",
-            EditPayments = "edit_payments", Offers = "offers", Stocktake = "stocktake", Partners = "partners", Losses = "losses";
+            EditPayments = "edit_payments", Offers = "offers", Stocktake = "stocktake", Partners = "partners", Losses = "losses", Assets = "assets";
 
         public static readonly KeyValuePair<string, string>[] All =
         {
@@ -33,6 +33,7 @@ namespace ShopManager
             new KeyValuePair<string, string>(Stocktake, "الجرد: عدّ البضاعة وتثبيت الفروقات في المخزون"),
             new KeyValuePair<string, string>(Partners, "حسابات الشركاء: رأس المال والإيداع وسحب الأرباح"),
             new KeyValuePair<string, string>(Losses, "الخسائر: إخراج التالف ومنتهي الصلاحية، وشطب الديون المعدومة"),
+            new KeyValuePair<string, string>(Assets, "الأصول الثابتة: تسجيل الرفوف والمعدات وبيعها (تُضاف لرأس المال)"),
             new KeyValuePair<string, string>(Parties, "إدارة الزبائن والموردين"),
             new KeyValuePair<string, string>(Profits, "رؤية الأرباح وأسعار التكلفة والتقارير"),
             new KeyValuePair<string, string>(Reports, "تقارير الأداء (مبيعات وزبائن كل مستخدم وأوقات الذروة)"),

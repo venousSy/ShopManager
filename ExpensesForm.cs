@@ -61,6 +61,10 @@ namespace ShopManager
             var btnCats = new Button { Text = "الأنواع...", AutoSize = true, Margin = new Padding(6, 8, 4, 0) };
             btnCats.Click += (a, b) => { if (ExpenseCategories.Edit(this)) { RefreshCategoryItems(); } };
             bar.Controls.Add(btnCats);
+            // رفوف ومعدات ليست مصروفاً: تُسجَّل أصولاً ثابتة تُضاف لرأس المال
+            var btnAssets = new Button { Text = "رفوف ومعدات (أصول ثابتة)...", AutoSize = true, Margin = new Padding(6, 8, 4, 0), Enabled = Session.Can(Perm.Assets) };
+            btnAssets.Click += (a, b) => { using (var f = new AssetsForm { WindowState = FormWindowState.Normal, Width = 1150, Height = 640, StartPosition = FormStartPosition.CenterParent }) f.ShowDialog(this); };
+            bar.Controls.Add(btnAssets);
             lblTotal.AutoSize = true;
             lblTotal.Margin = new Padding(20, 14, 4, 0);
             lblTotal.Font = new Font("Segoe UI", 11, FontStyle.Bold);
