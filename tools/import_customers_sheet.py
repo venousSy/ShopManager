@@ -4,16 +4,13 @@ Import the customers Google Sheet (exported .xlsx) into ShopManager's shop.db.
 Decisions agreed with the user (2026-11-30):
   * every line of every customer tab -> CustomerLedger (date, البيان, debit, credit), in sheet row order (Seq = row)
   * lines with a description but no amount -> kept as notes with 0 / 0
-  * 'ابراهيم اسمندر' line 'كندر يدفع عند البيع' 0.09 -> amount 0
-  * tab 'روان  ام روان' (not in any list) -> ignored;  tab 'الانسة سوزان' (one empty row) -> nothing to import
-  * 'الاء رصيد' keeps its existing opening balance 50 (no tab in the sheet)
-  * 'زينة' (current list only, 140 معسل اسطورة, no tab) -> new customer with one undated line
+  * the per-customer exceptions (ignored tabs, a zeroed line, sales typed in both places, kept opening balances,
+    list-only customers) are in import_rules.local.json next to this script. It has real names: never commit it.
   * customers only in the current list (with tabs) -> created
-  * three sales from 30 Nov were typed in both places -> the program invoice stays, the sheet line is skipped:
-        ابو الزين 'اندومي وكيك' 185 (sale 47), ابو جعفر 'دخان 5' 700 (sale 51), سليمان شبيب 'كابتن بلاك' 210 (sale 59)
-    sale 59 was saved as paid cash but was really on credit -> Paid 0, Remaining 210
+  * sales that were typed in both places -> the program invoice stays, the sheet line is skipped
+  * a sale saved as paid cash that was really on credit -> Paid 0, Remaining = Net
   * 'حالة الحساب' column of the current list -> Customers.Note
-  * opening balances (from the 24 Nov CSV) are zeroed, except 'الاء رصيد'
+  * opening balances (from the 24 Nov CSV) are zeroed, except the kept ones
   * the laptop was on Pacific time (UTC-8) while Syria is UTC+3: every full timestamp the program wrote
     gets +11 hours (once; guarded by Settings 'tz_fix_syria_done')
   * frozen flags are recalculated with the app's own rule (balance > 0 and no movement for freeze_days)
@@ -21,7 +18,7 @@ Decisions agreed with the user (2026-11-30):
 Usage: python import_sheet.py <sheet.xlsx> <shop.db> [--apply] [--report report.tsv]
 Without --apply everything runs inside a transaction that is rolled back (dry run).
 """
-import sys, re, datetime, sqlite3, argparse, openpyxl
+import sys, os, re, json, datetime, sqlite3, argparse, openpyxl
 
 sys.stdout.reconfigure(encoding="utf-8")
 ap = argparse.ArgumentParser()
@@ -34,17 +31,15 @@ args = ap.parse_args()
 
 LIST_CUR = "قائمة العملاء"                       # the list that is still being maintained (has the newest customers)
 LIST_UPD = "قائمة العملاء - النسخة المحدّثة"      # the list the program's 132 customers came from
-IGNORE_TABS = {"روان  ام روان", "الانسة سوزان"}
-ZERO_LINES = {("ابراهيم اسمندر", "كندر يدفع عند البيع", 0.09)}
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "import_rules.local.json"), encoding="utf-8") as f:
+    RULES = json.load(f)
+IGNORE_TABS = set(RULES["ignore_tabs"])
+ZERO_LINES = {tuple(x) for x in RULES["zero_lines"]}                       # (tab, description, amount)
 # (tab, description, amount, date prefix) -> program sale id that already holds this debt
-DUPLICATES = {
-    ("ابو الزين", "اندومي وكيك", 185.0, "2026-11-30"): 47,
-    ("ابو جعفر", "دخان 5", 700.0, "2026-11-30"): 51,
-    ("سليمان شبيب", "كابتن بلاك", 210.0, "2026-11-30"): 59,
-}
-SALE_TO_CREDIT = {59: ("سليمان شبيب", 210.0)}
-KEEP_OPENING = {"الاء رصيد"}
-LIST_ONLY = {"زينة": ("معسل اسطورة", 140.0)}     # list entries with a typed balance and no tab
+DUPLICATES = {tuple(x[:4]): x[4] for x in RULES["duplicates"]}
+SALE_TO_CREDIT = {x[0]: (x[1], x[2]) for x in RULES["sale_to_credit"]}     # sale id -> (customer, amount)
+KEEP_OPENING = set(RULES["keep_opening"])
+LIST_ONLY = {x[0]: (x[1], x[2]) for x in RULES["list_only"]}               # list entries with a typed balance and no tab
 TZ_HOURS = 11
 
 problems = []        # anything here aborts the run
@@ -124,7 +119,7 @@ for ws in wbv.worksheets:
         fail(f"tab {t!r} is not referenced by either customer list - ask the user")
         continue
     hdr = [ws.cell(4, k).value for k in (2, 3, 4)]
-    if hdr != ["البيان", "قيمة الدين", "الدفعات"] and t != "زين عمارة":
+    if hdr != ["البيان", "قيمة الدين", "الدفعات"] and t not in RULES["odd_header_tabs"]:
         fail(f"unexpected header in {t!r}: {hdr}")
     rows, last_date, tot = [], None, 0.0
     for r in range(1, ws.max_row + 1):
@@ -351,7 +346,7 @@ for t in ledgers:
     if isinstance(lv, (int, float)) and abs(lv - sheet_totals[t]) > 1e-6:
         fail(f"list value for {name} is {lv} but the tab sums to {sheet_totals[t]}")
     lines.append(f"{name}\t{t}\t{exp:.2f}\t{got:.2f}\t{len(ledgers[t])}\t{last}\t{diff}")
-for name in list(LIST_ONLY) + sorted(KEEP_OPENING) + ["شركة هيلوكس", "علي احمد بوظة"]:
+for name in list(LIST_ONLY) + sorted(KEEP_OPENING) + RULES["report_also"]:
     if name in bal_by_name:
         got, last = bal_by_name[name]
         lines.append(f"{name}\t(no tab)\t\t{got:.2f}\t\t{last}\t")
@@ -380,7 +375,6 @@ if args.apply:
     cur.execute("COMMIT")
     print("APPLIED")
     if shift_sync_state and args.sync_state:
-        import json, os
         if os.path.exists(args.sync_state):
             raw = open(args.sync_state, encoding="utf-8-sig").read()
             st = json.loads(raw)

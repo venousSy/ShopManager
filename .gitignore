@@ -6,3 +6,4 @@ obj/
 *.db
 *.db-journal
 errors.log
+*.local.json
