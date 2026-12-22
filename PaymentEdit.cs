@@ -291,6 +291,7 @@ namespace ShopManager
 
             lbl.Dock = DockStyle.Top; lbl.Height = 46; lbl.Font = new Font("Segoe UI", 12, FontStyle.Bold); lbl.Padding = new Padding(10, 10, 0, 0);
             var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 58, Padding = new Padding(8), BackColor = Color.FromArgb(235, 242, 250) };
+            bar.Controls.Add(Btn("طباعة إيصال", (a, b) => { long id; if (Current(out id)) InvoicePrinter.PrintPayment(this, id); }));
             if (can)
             {
                 bar.Controls.Add(Btn("تعديل الدفعة", (a, b) => DoEdit()));
@@ -331,7 +332,7 @@ namespace ShopManager
             GreyLinked();
             double sum = 0;
             foreach (DataRow r in t.Rows) sum += Db.D(r["المبلغ"]);
-            lbl.Text = custName + "   |   " + t.Rows.Count + " دفعة بمجموع " + Money.F(sum) + " ل.س   |   الرصيد الحالي: " + Money.F(Db.CustomerBalance(custId)) + " ل.س";
+            lbl.Text = custName + "   |   " + t.Rows.Count + " دفعة بمجموع " + Money.F(sum) + " ل.س   |   الرصيد الحالي: " + Money.CustBal(Db.CustomerBalance(custId));
             if (focus > 0)
                 foreach (DataGridViewRow r in grid.Rows)
                     if (Convert.ToInt64(r.Cells[0].Value) == focus) { grid.CurrentCell = r.Cells[1]; break; }

@@ -234,9 +234,8 @@ namespace ShopManager
             grid.Columns[CText].FillWeight = 160;
 
             string head = name + "   |   الرصيد الحالي: " +
-                (cust ? finalSyp.ToString(Money.Format) + " ل.س" : finalUsd.ToString("N2") + " $   و   " + finalSyp.ToString(Money.Format) + " ل.س");
-            bool owed = finalSyp > 0 || (!cust && finalUsd > 0);
-            lbl.Text = head + (owed ? (cust ? "   (مطلوب منه)" : "   (مطلوب منا)") : "");
+                (cust ? Money.CustBal(finalSyp) : finalUsd.ToString("N2") + " $   و   " + finalSyp.ToString(Money.Format) + " ل.س");
+            lbl.Text = head + (!cust && (finalSyp > 0 || finalUsd > 0) ? "   (مطلوب منا)" : "");
             StyleRows();
             if (IsHandleCreated) ScrollTo(focusKey);
         }
@@ -481,6 +480,14 @@ namespace ShopManager
                     menu.Items.Add(se);
                 }
             }
+            if (cust && cur.StartsWith("P"))
+            {
+                long rid = long.Parse(cur.Substring(1), System.Globalization.CultureInfo.InvariantCulture);
+                menu.Items.Add(new ToolStripSeparator());
+                var rc = new ToolStripMenuItem("طباعة إيصال الدفعة");
+                rc.Click += (a, b) => InvoicePrinter.PrintPayment(this, rid);
+                menu.Items.Add(rc);
+            }
             // دفعة: تعديل (المبلغ، الملاحظة، الزبون) أو حذف، لمن يملك الصلاحية. الدفعة المسجّلة مع فاتورة يرفضها PaymentEdit ويشرح السبب.
             if (cur.StartsWith("P") && Session.Can(Perm.EditPayments))
             {
@@ -553,7 +560,7 @@ namespace ShopManager
 
         /// <summary>
         /// يطبع كشف حساب الزبون مباشرة دون فتح الشاشة، كما يطبعه زر «طباعة الكشف» (نفس الطيّات والإخفاء).
-        /// يُستدعى بعد تسجيل دفعة من الزبون ليأخذ الكشف وصلاً فوراً.
+        /// يُعرض بعد تعديل دفعة (PaymentEdit). الدفعة الجديدة تطبع إيصالها: InvoicePrinter.PrintPayment.
         /// </summary>
         public static void PrintCustomer(IWin32Window owner, int customerId, string name)
         {

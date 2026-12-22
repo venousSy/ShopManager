@@ -36,6 +36,12 @@ namespace ShopManager
             return v.ToString(Format, CultureInfo.CurrentCulture);
         }
 
+        /// <summary>رصيد زبون بالكلام بدل إشارة السالب (تنقلب بجانب العربية): "50 ل.س (عليه)" أو "50 ل.س (له عندنا)".</summary>
+        public static string CustBal(double bal)
+        {
+            return Pos(bal) ? F(bal) + " ل.س (عليه)" : Pos(-bal) ? F(-bal) + " ل.س (له عندنا)" : "0 ل.س";
+        }
+
         /// <summary>
         /// أكبر مبلغ يُقبل في خانة يكتبها المستخدم (دفعة، مدفوع، مبلغ صنف مفتوح، خصم من الدين).
         /// باركود من 13 رقماً دخل خانة مبلغ صار دفعة بـ 6,215,261,012,011 (2026-12-03). أكبر دفعة حقيقية حينها 4,340.

@@ -1567,7 +1567,7 @@ namespace ShopManager
             {
                 if (print && sale) InvoicePrinter.ShowSale(id, true);
                 UI.Info(this, "تم تعديل" + (sale ? "فاتورة البيع" : "فاتورة المشتريات") + " رقم " + id + "." +
-                              (sale && lastExtra > 0 ? "\nوسُجّل " + Money.F(lastExtra) + " ل.س دفعةً من الدين السابق للزبون." :
+                              (sale && lastExtra > 0 ? "\nوسُجّل " + Money.F(lastExtra) + " ل.س دفعةً في حساب الزبون." :
                                sale && editExtraAmt > 0 ? "\nوحُذفت الدفعة الزائدة السابقة (" + Money.F(editExtraAmt) + " ل.س) المسجّلة مع هذه الفاتورة." : ""));
                 allowClose = true;
                 Close();
@@ -1590,7 +1590,7 @@ namespace ShopManager
             });
             string msg = "تم حفظ " + (sale ? "فاتورة البيع" : "فاتورة المشتريات") + " رقم " + id;
             if (sale && Money.Pos(lastRemaining)) msg += " — وأُضيف المتبقي " + Money.F(lastRemaining) + " ل.س إلى ديون الزبون (يظهر في: الديون ← فواتير الدين)";
-            if (sale && lastExtra > 0) msg += " — وسُجّل " + Money.F(lastExtra) + " ل.س دفعةً من الدين السابق للزبون";
+            if (sale && lastExtra > 0) msg += " — وسُجّل " + Money.F(lastExtra) + " ل.س دفعةً في حساب الزبون";
             if (!sale && lastChanged > 0) msg += " — وتحدّث سعر الشراء وسعر البيع لـ " + lastChanged + " صنف في قائمة الأصناف";
             Status(msg, false);
         }
@@ -1694,12 +1694,13 @@ namespace ShopManager
                 bool sameExtra = sale && editId > 0 && editExtraPayId > 0 && party == editPartyName && Money.Zero(paid - net - editExtraAmt);
                 if (sameExtra) extra = Money.R(paid - net);
                 else if (sale && party != "" &&
+                    // الزائد يسدّد دينه السابق إن وُجد، وما فوقه يبقى رصيداً له عندنا
                     UI.Confirm(this, "المدفوع أكبر من صافي الفاتورة بـ " + Money.F(paid - net) + " ل.س.\n" +
-                                     "هل يُسجَّل الزائد دفعةً من الدين السابق للزبون \"" + party + "\"؟\n\n" +
+                                     "هل يُسجَّل الزائد في حساب الزبون \"" + party + "\"؟\n(يسدّد دينه السابق إن وُجد، وما زاد يبقى رصيداً له عندنا)\n\n" +
                                      "(اختر \"لا\" إن كان الزائد قد رُدّ للزبون كباقٍ)"))
                 {
                     extra = Money.R(paid - net);
-                    approvals.Add("الزائد " + Audit.M(extra) + " ل.س سُجّل دفعةً من الدين السابق للزبون");
+                    approvals.Add("الزائد " + Audit.M(extra) + " ل.س سُجّل دفعةً في حساب الزبون");
                 }
                 paid = net;
             }

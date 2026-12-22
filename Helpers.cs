@@ -557,7 +557,7 @@ namespace ShopManager
             {
                 UI.Rtl(f);
                 f.Text = title;
-                f.Width = 480; f.Height = showCurrency ? 300 : 250;
+                f.Width = 480; f.Height = showCurrency ? 300 : 290;
                 f.FormBorderStyle = FormBorderStyle.FixedDialog;
                 f.StartPosition = FormStartPosition.CenterParent;
                 f.MaximizeBox = false; f.MinimizeBox = false;
@@ -575,6 +575,15 @@ namespace ShopManager
                 };
                 cmb.SelectedIndexChanged += (a, b2) => fill();
                 ScanField.GuardTyping(txt);
+                // زبون: الرصيد بعد الدفعة يظهر أثناء الكتابة (وإن دفع أكثر من دينه: كم يصير له عندنا)
+                var after = new Label { Dock = DockStyle.Top, Height = 40, Padding = new Padding(10, 8, 10, 0), Visible = !showCurrency };
+                Action showAfter = () =>
+                {
+                    double left = Money.R(balSyp - Money.R(Db.Num(txt.Text)));
+                    after.Text = "الرصيد بعد الدفعة: " + Money.CustBal(left);
+                    after.ForeColor = Money.Pos(left) ? Color.Firebrick : Color.DarkGreen;
+                };
+                txt.TextChanged += (a, b2) => showAfter();
                 var ok = new Button { Text = "موافق", Dock = DockStyle.Bottom, Height = 42 };
                 // الفحص قبل الإغلاق: رقم خاطئ يُبقي النافذة مفتوحة لتصحيحه
                 ok.Click += (a, b2) =>
@@ -587,11 +596,13 @@ namespace ShopManager
                     txt.Focus(); txt.SelectAll();
                 };
                 f.Controls.Add(ok);
+                f.Controls.Add(after);
                 f.Controls.Add(cmb);
                 f.Controls.Add(txt);
                 f.Controls.Add(lbl);
                 f.AcceptButton = ok;
                 fill();
+                showAfter();
                 f.Shown += (a, b2) => { txt.Focus(); txt.SelectAll(); };
                 if (f.ShowDialog() != DialogResult.OK) return false;
                 amount = Db.Num(txt.Text);
@@ -612,7 +623,8 @@ namespace ShopManager
             {
                 double owed = Math.Max(bal, 0);
                 string msg = "الدفعة " + Money.F(v) + unit + " أكبر من المطلوب في الحساب (" + Money.F(owed) + unit + ").\n" +
-                             "الزائد " + Money.F(v - owed) + unit + " يبقى رصيداً في حسابه.\n\nهل المبلغ صحيح؟";
+                             "الزائد " + Money.F(v - owed) + unit + " يبقى رصيداً في حسابه" +
+                             (Money.Pos(-bal) ? "، فيصير مجموع رصيده " + Money.F(v - bal) + unit : "") + ".\n\nهل المبلغ صحيح؟";
                 if (!UI.Confirm(owner, msg)) return null;
             }
             return "";
@@ -626,7 +638,7 @@ namespace ShopManager
         {
             string defCur = (!customer && balUsd > 0) ? "USD" : "SYP";
             string info = "الدفعة " + (customer ? "من " : "إلى ") + name + "\nالرصيد الحالي: " +
-                          (customer ? Money.F(balSyp) + " ل.س" : balUsd.ToString("N2") + " $   |   " + Money.F(balSyp) + " ل.س");
+                          (customer ? Money.CustBal(balSyp) : balUsd.ToString("N2") + " $   |   " + Money.F(balSyp) + " ل.س");
             double amount; string cur;
             if (!PayDialog.Ask(customer ? "دفعة من زبون" : "دفعة لمورد", info, !customer, defCur, balUsd, balSyp, out amount, out cur)) return 0;
             amount = Money.R(amount);
@@ -643,11 +655,11 @@ namespace ShopManager
                 tx.Commit();
                 if (customer) Db.Touch(id);     // أي دفعة تعيد الدين المجمّد إلى الجاري وتُخرج الزبون من الأرشيف
             }
-            // الزبون واقف أمامنا: يُطبع له كشف حسابه بعد الدفعة فوراً، وصلاً بما دفع
+            // الزبون واقف أمامنا: يُطبع له فوراً إيصال الدفعة (الرصيد السابق، المدفوع، المتبقي)
             if (customer)
             {
-                try { StatementForm.PrintCustomer(owner, id, name); }
-                catch (Exception ex) { UI.Warn(owner, "سُجّلت الدفعة، لكن تعذّرت طباعة الكشف: " + ex.Message); }
+                try { InvoicePrinter.PrintPayment(owner, pid, true); }
+                catch (Exception ex) { UI.Warn(owner, "سُجّلت الدفعة، لكن تعذّرت طباعة الإيصال: " + ex.Message); }
             }
             return pid;
         }

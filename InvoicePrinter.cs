@@ -23,11 +23,14 @@ namespace ShopManager
             public List<Total> Totals = new List<Total>();
             // سجل التعديلات: الطباعة على الورق تُسجَّل، إلا الطباعة التلقائية عند حفظ الفاتورة (Auto)
             public string AuditTbl, AuditParty = ""; public int AuditKey; public bool Auto;
+            public bool NoItems;              // إيصال دفعة: بلا جدول أصناف
+            public string CashierLabel = "البائع", AuditOp;   // AuditOp: وصف الطباعة في السجل إن لم تكن فاتورة
             public bool ForCustomer = true;   // فاتورة للزبون: باركود فيسبوك في أسفلها (لا في فواتير المشتريات)
 
             public void Audit(System.Drawing.Printing.PrintDocument doc)
             {
                 if (AuditTbl == null || Auto) return;
+                if (AuditOp != null) { ShopManager.Audit.WhenPrinted(doc, AuditOp, "الزبون: " + AuditParty, AuditTbl, AuditKey, AuditParty); return; }
                 bool s = AuditTbl == "Sales";
                 ShopManager.Audit.WhenPrinted(doc, "إعادة طباعة فاتورة " + (s ? "بيع " : "مشتريات ") + AuditKey,
                     (s ? "الزبون: " : "المورد: ") + (AuditParty == "" ? "—" : AuditParty), AuditTbl, AuditKey, AuditParty);
@@ -105,16 +108,77 @@ namespace ShopManager
             m.Totals.Add(new Total { Label = "الصافي", Value = Db.D(head["Net"]).ToString(Money.Format) + " ل.س", Bold = true, Big = true });
             m.Totals.Add(new Total { Label = "المدفوع", Value = Db.D(head["Paid"]).ToString(Money.Format) });
             if (Db.D(head["Remaining"]) > 0) m.Totals.Add(new Total { Label = "المتبقي (دين)", Value = Db.D(head["Remaining"]).ToString(Money.Format), Bold = true });
-            if (Convert.ToInt32(head["CId"]) > 0 && Math.Abs(Db.D(head["PrevBal"])) > 0.0001)
+            int cid = Convert.ToInt32(head["CId"]);
+            if (cid > 0)
             {
-                // الدفعة الزائدة المسجّلة مع هذه الفاتورة (تسديد من الدين السابق) تُخصم من المستحق
+                // الدفعة الزائدة المسجّلة مع هذه الفاتورة (تسديد من الدين السابق، أو رصيد يتركه عندنا) تُخصم من المستحق
+                double prev = Db.D(head["PrevBal"]);
                 double extra = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE PartyType='C' AND PartyId=@p0 AND Note=@p1",
-                                              Convert.ToInt32(head["CId"]), "مع فاتورة البيع رقم " + head["Id"]));
-                m.Totals.Add(new Total { Label = "الرصيد السابق", Value = Db.D(head["PrevBal"]).ToString(Money.Format) });
-                if (extra > 0) m.Totals.Add(new Total { Label = "دفعة من الدين السابق", Value = extra.ToString(Money.Format) });
-                m.Totals.Add(new Total { Label = "إجمالي المستحق", Value = (Db.D(head["PrevBal"]) + Db.D(head["Remaining"]) - extra).ToString(Money.Format) + " ل.س", Bold = true });
+                                              cid, "مع فاتورة البيع رقم " + head["Id"]));
+                if (!Money.Zero(prev) || Money.Pos(extra))
+                {
+                    double due = Money.R(prev + Db.D(head["Remaining"]) - extra);
+                    m.Totals.Add(BalLine("الرصيد السابق", "رصيد سابق له", prev, false));
+                    if (Money.Pos(extra)) m.Totals.Add(new Total { Label = Money.Pos(extra - Math.Max(prev, 0)) ? "دفعة زائدة لحسابه" : "دفعة من الدين السابق", Value = extra.ToString(Money.Format) });
+                    m.Totals.Add(BalLine("إجمالي المستحق", "رصيد له عندنا", due, true));
+                }
             }
             output(m);
+        }
+
+        /// <summary>سطر رصيد: السالب يُكتب موجباً بعنوان "له" بدل إشارة السالب.</summary>
+        static Total BalLine(string owes, string credit, double bal, bool bold)
+        {
+            return new Total { Label = Money.Pos(-bal) ? credit : owes, Value = Money.F(Math.Abs(bal)) + (bold ? " ل.س" : ""), Bold = bold };
+        }
+
+        // ---------------- إيصال دفعة من زبون ----------------
+
+        /// <summary>
+        /// يطبع إيصال 80mm لدفعة زبون: الرصيد السابق، المدفوع، الرصيد المتبقي (أو ما صار له عندنا إن دفع أكثر من دينه).
+        /// fresh: الطباعة الأولى عند التسجيل. إعادة طباعة دفعة قديمة تعطي رصيده وقتها لا رصيده اليوم.
+        /// الدفعة المسجّلة مع فاتورة بيع يُطبع إيصال فاتورتها.
+        /// </summary>
+        public static void PrintPayment(IWin32Window owner, long payId, bool fresh = false)
+        {
+            DataTable t = Db.Query("SELECT Note, IFNULL(WriteOff,0) AS WO FROM Payments WHERE Id=@p0 AND PartyType='C'", payId);
+            if (t.Rows.Count == 0) { UI.Warn(owner, "الدفعة غير موجودة (ربما حُذفت)."); return; }
+            if (Db.D(t.Rows[0]["WO"]) == 1) { UI.Warn(owner, "هذا شطب دين معدوم، وليس دفعة، فلا إيصال له."); return; }
+            int sale;
+            if (int.TryParse(PaymentEdit.LinkedSale(Convert.ToString(t.Rows[0]["Note"])) ?? "", out sale) &&
+                Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM Sales WHERE Id=@p0", sale)) > 0) { PrintSaleReceipt(sale); return; }
+            PrintReceipt(PaymentModel(payId, fresh), false);
+        }
+
+        static Model PaymentModel(long payId, bool fresh)
+        {
+            DataRow p = Db.Query("SELECT p.PartyId, p.Date, p.Amount, IFNULL(p.Note,'') AS Note, IFNULL(c.Name,'') AS CName, IFNULL(u.Name,'') AS UName " +
+                "FROM Payments p LEFT JOIN Customers c ON c.Id=p.PartyId LEFT JOIN Users u ON u.Id=p.UserId WHERE p.Id=@p0", payId).Rows[0];
+            int cust = Convert.ToInt32(p["PartyId"]);
+            double amount = Db.D(p["Amount"]);
+            double after = fresh ? Db.CustomerBalance(cust) : BalanceAt(cust, Convert.ToString(p["Date"]), payId);
+            double prev = Money.R(after + amount);
+
+            var m = new Model { Title = "إيصال دفع", NoItems = true, CashierLabel = "المستلم", Number = Convert.ToString(payId), Date = DateText(p["Date"]),
+                                Party = Convert.ToString(p["CName"]), Cashier = Convert.ToString(p["UName"]), Auto = fresh,
+                                AuditOp = "إعادة طباعة إيصال دفعة " + payId, AuditTbl = "Payments", AuditKey = (int)payId, AuditParty = Convert.ToString(p["CName"]) };
+            m.Totals.Add(BalLine("الرصيد السابق", "رصيد سابق له", prev, true));
+            m.Totals.Add(new Total { Label = "المدفوع", Value = Money.F(amount) + " ل.س", Big = true });
+            m.Totals.Add(BalLine("الرصيد المتبقي", "رصيد له عندنا", after, true));
+            string note = Convert.ToString(p["Note"]).Trim();
+            if (note != "") m.Totals.Add(new Total { Label = "ملاحظة: " + note, Value = "" });
+            return m;
+        }
+
+        /// <summary>رصيد الزبون بعد دفعة معيّنة: كل حركاته حتى وقتها (نفس ترتيب كشف الحساب).</summary>
+        static double BalanceAt(int cust, string date, long payId)
+        {
+            return Money.R(Db.D(Db.Scalar(
+                "SELECT IFNULL((SELECT OpeningBalance FROM Customers WHERE Id=@p0),0)" +
+                " + IFNULL((SELECT SUM(IFNULL(Debit,0) - IFNULL(Credit,0)) FROM CustomerLedger WHERE CustomerId=@p0),0)" +
+                " + IFNULL((SELECT SUM(Remaining) FROM Sales WHERE CustomerId=@p0 AND Date<=@p1),0)" +
+                " - IFNULL((SELECT SUM(Amount) FROM Payments WHERE PartyType='C' AND PartyId=@p0 AND (Date<@p1 OR (Date=@p1 AND Id<=@p2))),0)" +
+                " - IFNULL((SELECT SUM(DebtReduction) FROM SaleReturns WHERE CustomerId=@p0 AND Date<=@p1),0)", cust, date, payId)));
         }
 
         // ---------------- إيصال حراري 80mm ----------------
@@ -439,47 +503,50 @@ namespace ShopManager
                 float hd = text(m.Date, fInfo, numLeft, L, W * 0.45f);
                 y += Math.Max(hn, hd);
                 y += text("الزبون: " + m.Party, fInfoB, right, L, W);
-                if (m.Cashier != "") y += text("البائع: " + m.Cashier, fInfo, right, L, W);
+                if (m.Cashier != "") y += text(m.CashierLabel + ": " + m.Cashier, fInfo, right, L, W);
 
                 // ---- جدول الأصناف: الصنف | السعر | العدد | المجموع (من اليمين) ----
                 float cName = W * 0.43f, cPrice = W * 0.20f, cQty = W * 0.13f, cTot = W * 0.24f;
                 float xName = L + W - cName, xPrice = xName - cPrice, xQty = xPrice - cQty, xTot = L;
                 rule(solid, 3);
-                float hh = text("الصنف", fHead, right, xName, cName);
-                text("السعر", fHead, ctr, xPrice, cPrice);
-                text("العدد", fHead, ctr, xQty, cQty);
-                text("المجموع", fHead, ctr, xTot, cTot);
-                y += hh;
-                rule(solid, 2);
-                double qtySum = 0;
-                for (int i = 0; i < m.Rows.Count; i++)
+                if (!m.NoItems)
                 {
-                    string[] r = m.Rows[i];               // الصنف، الكمية، السعر، المجموع
-                    double q; if (double.TryParse(r[1], out q)) qtySum += q;
-                    float h1 = text(r[0], fItem, right, xName, cName - 2), h2;
-                    if (r.Length >= 6)
+                    float hh = text("الصنف", fHead, right, xName, cName);
+                    text("السعر", fHead, ctr, xPrice, cPrice);
+                    text("العدد", fHead, ctr, xQty, cQty);
+                    text("المجموع", fHead, ctr, xTot, cTot);
+                    y += hh;
+                    rule(solid, 2);
+                    double qtySum = 0;
+                    for (int i = 0; i < m.Rows.Count; i++)
                     {
-                        // سطر عرض: السعر والمجموع القديمان مشطوبان صغيران، والجديدان تحتهما
-                        float top = y;
-                        float ho = text(r[4], fOld, num, xPrice, cPrice);
-                        text(r[5], fOld, num, xTot, cTot);
-                        y += ho;
-                        h2 = ho + text(r[2], fItem, num, xPrice, cPrice);
-                        text(r[1], fItem, num, xQty, cQty);
-                        text(r[3], fItem, num, xTot, cTot);
-                        y = top;
-                    }
-                    else
-                    {
-                        h2 = text(r[2], fItem, num, xPrice, cPrice);
-                        text(r[1], fItem, num, xQty, cQty);
-                        text(r[3], fItem, num, xTot, cTot);
-                    }
-                    y += Math.Max(h1, h2) + 1;
-                    if (i < m.Rows.Count - 1) rule(thin, 1.5f);
+                        string[] r = m.Rows[i];               // الصنف، الكمية، السعر، المجموع
+                        double q; if (double.TryParse(r[1], out q)) qtySum += q;
+                        float h1 = text(r[0], fItem, right, xName, cName - 2), h2;
+                        if (r.Length >= 6)
+                        {
+                            // سطر عرض: السعر والمجموع القديمان مشطوبان صغيران، والجديدان تحتهما
+                            float top = y;
+                            float ho = text(r[4], fOld, num, xPrice, cPrice);
+                            text(r[5], fOld, num, xTot, cTot);
+                            y += ho;
+                            h2 = ho + text(r[2], fItem, num, xPrice, cPrice);
+                            text(r[1], fItem, num, xQty, cQty);
+                            text(r[3], fItem, num, xTot, cTot);
+                            y = top;
+                        }
+                        else
+                        {
+                            h2 = text(r[2], fItem, num, xPrice, cPrice);
+                            text(r[1], fItem, num, xQty, cQty);
+                            text(r[3], fItem, num, xTot, cTot);
+                        }
+                        y += Math.Max(h1, h2) + 1;
+                        if (i < m.Rows.Count - 1) rule(thin, 1.5f);
                 }
                 rule(solid, 3);
                 y += text("عدد الأصناف: " + m.Rows.Count + "     مجموع الكميات: " + qtySum.ToString("0.##"), fSmall, ctr, L, W);
+                }
                 y += 3;
 
                 // ---- الإجماليات ----
@@ -495,6 +562,7 @@ namespace ShopManager
                         textAt(t.Value, fNet, numLeft, L + 4, W * 0.55f, Brushes.White);
                         y += h - 3 + 3;
                     }
+                    else if (t.Value == "") y += text(t.Label, fInfo, right, L, W);   // نص بعرض الإيصال (ملاحظة)
                     else pair(t.Label, t.Value, t.Bold ? fTotal : fInfo, t.Bold ? fTotal : fInfoB);
                 }
 
@@ -510,6 +578,9 @@ namespace ShopManager
             }
         }
 
+        /// <summary>للفحص: يرسم إيصال دفعة في صورة PNG.</summary>
+        public static void SavePaymentPng(long payId, bool fresh, string file) { SavePng(PaymentModel(payId, fresh), file); }
+
         /// <summary>للفحص: يرسم إيصال فاتورة بيع (أو الإيصال التجريبي إن كان saleId=0) في صورة PNG بدقة طابعة 203 نقطة/إنش.</summary>
         public static void SaveReceiptPng(int saleId, string file)
         {
@@ -522,6 +593,11 @@ namespace ShopManager
                 m.Rows.Add(new[] { "صنف ثانٍ", "1", "750", "750" });
                 m.Totals.Add(new Total { Label = "الصافي", Value = "3,750 ل.س", Bold = true, Big = true });
             }
+            SavePng(m, file);
+        }
+
+        static void SavePng(Model m, string file)
+        {
             string shop = Db.Get("shop_name"), phone = Db.Get("shop_phone");
             const float dpi = 203f;
             float h;

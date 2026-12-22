@@ -123,11 +123,11 @@ namespace ShopManager
 
         void UpdateTotal(string search)
         {
-            double sumSyp = 0, sumUsd = 0;
+            double sumSyp = 0, sumUsd = 0, sumCredit = 0;
             int arch = 0, archMatch = 0;
             foreach (DataRow r in tbl.Rows)
             {
-                double s = Db.D(r[ColSyp]); if (s > 0) sumSyp += s;
+                double s = Db.D(r[ColSyp]); if (s > 0) sumSyp += s; else sumCredit -= s;
                 if (!cust) { double u = Db.D(r[ColUsd]); if (u > 0) sumUsd += u; }
                 if (cust && IsArchRow(r))
                 {
@@ -142,6 +142,7 @@ namespace ShopManager
             }
             // الإجمالي يشمل ديون المؤرشفين دائماً (الأرشفة لا تُسقط الدين)
             string txt = "إجمالي ما لنا عند الزبائن: " + sumSyp.ToString(Money.Format) + " ل.س   |   العدد: " + (tbl.Rows.Count - arch);
+            if (Money.Pos(sumCredit)) txt += "   |   أرصدة للزبائن عندنا (بالأخضر): " + Money.F(sumCredit) + " ل.س";
             if (arch > 0) txt += "   |   مؤرشفون: " + arch;
             if (archMatch > 0 && !chkArch.Checked) txt += "   |   يوجد " + archMatch + " مؤرشف بهذا الاسم (فعّل \"إظهار المؤرشفين\")";
             lblTotal.Text = txt;
@@ -163,7 +164,9 @@ namespace ShopManager
                 DataGridViewCell cSyp = r.Cells[ColSyp];
                 if (cSyp == null) continue;
                 bool owed = Db.D(cSyp.Value) > 0 || (!cust && r.Cells[ColUsd] != null && Db.D(r.Cells[ColUsd].Value) > 0);
-                r.DefaultCellStyle.ForeColor = owed ? Color.Firebrick : Color.Black;
+                // زبون دفع أكثر من دينه (رصيده سالب = له عندنا): أخضر
+                bool credit = cust && Money.Pos(-Db.D(cSyp.Value));
+                r.DefaultCellStyle.ForeColor = owed ? Color.Firebrick : credit ? Color.DarkGreen : Color.Black;
                 string st = cust && grid.Columns["الحالة"] != null ? Convert.ToString(r.Cells["الحالة"].Value) : "";
                 if (st.Contains(Sql.ArchivedTag))
                 {
