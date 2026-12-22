@@ -25,8 +25,8 @@ namespace ShopManager
             return Db.D(Db.Scalar("SELECT CASE WHEN CostCurrency='USD' THEN IFNULL(CostPrice,0)*@p1 ELSE IFNULL(CostPrice,0) END FROM Products WHERE Id=@p0", productId, Db.Rate));
         }
 
-        /// <summary>إخراج كمية تالفة من المخزون. يعيد رقم السطر.</summary>
-        public static int AddDamage(int productId, double qty, string reason, string note)
+        /// <summary>إخراج كمية تالفة من المخزون. newExpiry (yyyy-MM-dd): تاريخ انتهاء الكمية الباقية، null = لا يتغيّر. يعيد رقم السطر.</summary>
+        public static int AddDamage(int productId, double qty, string reason, string note, string newExpiry = null)
         {
             if (qty <= 0) throw new InvalidOperationException("اكتب كمية أكبر من صفر.");
             if (string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("اختر السبب.");
@@ -42,6 +42,7 @@ namespace ShopManager
                           Now, productId, name, qty, cost, reason, note ?? "", Session.User?.Id);
                 int id = Convert.ToInt32(Db.ScalarTx(c, tx, "SELECT last_insert_rowid()"));
                 Db.ExecTx(c, tx, "UPDATE Products SET Stock=ROUND(IFNULL(Stock,0)-@p1,3) WHERE Id=@p0", productId, qty);
+                if (newExpiry != null) Db.ExecTx(c, tx, "UPDATE Products SET ExpiryDate=@p1 WHERE Id=@p0", productId, newExpiry);
                 tag.Close();
                 tx.Commit();
                 return id;

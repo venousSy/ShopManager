@@ -235,18 +235,21 @@ namespace ShopManager
             var L = new List<string[]>();
             void A(string k, string v) { L.Add(new[] { k, v }); }
             A("تقرير إقفال شهر " + cl["Label"] + (Db.D(cl["Void"]) == 1 ? " (ملغى)" : ""), "");
-            A("الفترة", Convert.ToString(cl["FromAt"]).Substring(0, 16) + " ← " + Convert.ToString(cl["ToAt"]).Substring(0, 16));
+            A("من", Convert.ToString(cl["FromAt"]).Substring(0, 16));
+            A("إلى", Convert.ToString(cl["ToAt"]).Substring(0, 16));
             A("سعر الصرف عند الإقفال", Db.D(cl["Rate"]).ToString("0.##", Inv));
             A("رأس المال آخر الفترة", "");
             A("البضاعة بسعر الشراء", S(Db.D(sn["StockValue"])));
             if (Db.D(sn["Uncounted"]) > 0) A("بضاعة غير مجرودة (تقدير)", S(Db.D(sn["Uncounted"])));
             if (Db.D(sn["Assets"]) > 0) A("الأصول الثابتة", S(Db.D(sn["Assets"])));
-            A("النقد المعدود", S(Db.D(sn["Cash"])) + (Db.D(sn["CashUsd"]) > 0 ? " (منه " + U(Db.D(sn["CashUsd"])) + ")" : ""));
+            A("النقد المعدود", S(Db.D(sn["Cash"])));
+            if (Db.D(sn["CashUsd"]) > 0) A("منه دولارات", U(Db.D(sn["CashUsd"])));
             double diff = Db.D(cl["CashCounted"]) - Db.D(cl["CashComputed"]);
             if (Math.Abs(diff) >= 1) A(diff < 0 ? "نقص في الصندوق عن المحسوب" : "زيادة في الصندوق عن المحسوب", S(Math.Abs(diff)));
             A("ديون الزبائن (لنا)", S(Db.D(sn["CustDebt"])));
             A("ديون الموردين (علينا)", S(Db.D(sn["SupDebt"])));
-            A("رأس المال", S(Db.D(sn["Capital"])) + " = " + U(Db.D(cl["EndUsd"])));
+            A("رأس المال", S(Db.D(sn["Capital"])));
+            A("رأس المال بالدولار", U(Db.D(cl["EndUsd"])));
             A("حساب الربح بالدولار", "");
             A("رأس المال أول الفترة", U(Db.D(cl["StartUsd"])));
             A("رأس المال آخر الفترة", U(Db.D(cl["EndUsd"])));
@@ -263,9 +266,44 @@ namespace ShopManager
             foreach (DataRow m in Db.Query("SELECT p.Name, m.Kind, m.AmountUsd FROM PartnerMoves m JOIN Partners p ON p.Id=m.PartnerId WHERE m.ClosingId=@p0 ORDER BY p.Id, m.Id", closingId).Rows)
                 A(m["Name"] + ": " + Partners.KindName(Convert.ToString(m["Kind"])), U(Db.D(m["AmountUsd"])));
             foreach (DataRow p in Partners.List(true).Rows)
-                A(p["Name"] + " الآن", "رأس مال " + U(Db.D(p["CapitalUsd"])) + "، يحق سحبه " + U(Db.D(p["ProfitUsd"])));
+            {
+                A(p["Name"] + " الآن: رأس ماله", U(Db.D(p["CapitalUsd"])));
+                A(p["Name"] + " الآن: رصيد أرباحه", U(Db.D(p["ProfitUsd"])));
+            }
             if (Convert.ToString(cl["Note"]) != "") A("ملاحظة", Convert.ToString(cl["Note"]));
             return L;
+        }
+
+        /// <summary>
+        /// التقرير كمستند يُطبع على 80mm أو يُرسل صورة (الرسم في PerfRender). المبالغ أرقام فقط في عمودها،
+        /// و"ل.س" تنتقل إلى اسم البند: الحروف العربية بجانب الرقم تقلب ترتيبه. النص (قرار، ملاحظة) في سطر مستقل.
+        /// </summary>
+        public static PerfDoc ReportDoc(int closingId)
+        {
+            var lines = ReportLines(closingId);
+            var doc = new PerfDoc { Name = lines[0][0] };
+            string shop = Db.Get("shop_name", "");
+            if (!string.IsNullOrWhiteSpace(shop)) doc.Text(shop, PerfRole.Title, true);
+            // \u200E قبل الشهر: بعد الحروف العربية ينقلب 2026-12 إلى 12-2026
+            doc.Text(System.Text.RegularExpressions.Regex.Replace(lines[0][0], @"\d{4}-\d{2}", "\u200E$0\u200E"), PerfRole.Heading, true, true, true);
+            PerfTable t = null;
+            for (int i = 1; i < lines.Count; i++)
+            {
+                string k = lines[i][0], v = lines[i][1];
+                if (v == "") { doc.Text(k, PerfRole.Heading, false, true); t = null; continue; }
+                if (v.EndsWith(" ل.س")) { v = v.Substring(0, v.Length - 4); k += " (ل.س)"; }
+                else if (!v.EndsWith(" $") && !char.IsDigit(v[v.Length - 1]) || k == "ملاحظة" || k == "القرار") { doc.Text(k + ": " + v, PerfRole.Body, false, true); t = null; continue; }
+                if (t == null) { t = new PerfTable { Weights = new[] { 62f, 38f } }; doc.Blocks.Add(t); }
+                string name = lines[i][0];
+                if (name == "ربح الشهر" || name == "الموزّع على الشركاء" || name == "الخسارة" || name == "رأس المال بالدولار")
+                {
+                    t.Bold.Add(t.Rows.Count);
+                    t.Back[t.Rows.Count] = name == "الخسارة" ? Color.FromArgb(252, 225, 225) : Color.FromArgb(221, 235, 247);
+                }
+                t.Rows.Add(new[] { k, v });
+            }
+            PerfDocBuilder.Footer(doc);
+            return doc;
         }
 
         /// <summary>نص التقرير لواتساب: عناوين بنجمة، وكل بند في سطر.</summary>
@@ -328,7 +366,10 @@ namespace ShopManager
 
             var barH = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(8, 4, 8, 4), BackColor = Color.FromArgb(240, 240, 240) };
             barH.Controls.Add(new Label { Text = "الإقفالات السابقة:", AutoSize = true, Font = new Font("Segoe UI", 11, FontStyle.Bold), Margin = new Padding(4, 10, 12, 0) });
-            LossUi.Btn(barH, "نسخ التقرير (واتساب)", CopyReport);
+            LossUi.Btn(barH, "طباعة", () => PrintReport(false));
+            LossUi.Btn(barH, "معاينة الطباعة", () => PrintReport(true));
+            LossUi.Btn(barH, "واتساب (صورة)", SendImage, Color.FromArgb(214, 238, 214));
+            LossUi.Btn(barH, "نسخ كنص", CopyReport);
             LossUi.Btn(barH, "تصدير Excel", ExportReport);
             LossUi.Btn(barH, "تراجع عن آخر إقفال...", Undo, Color.FromArgb(245, 215, 215)).Enabled = admin;
 
@@ -464,9 +505,31 @@ namespace ShopManager
                 txtCash.Text = ""; txtNote.Text = "";
                 Recalc();
                 LoadHistory();
-                Status("✓ اعتُمد إقفال " + Db.Scalar("SELECT Label FROM Closings WHERE Id=@p0", id) + ". انسخ التقرير وأرسله لصاحب رأس المال.", false);
+                Status("✓ اعتُمد إقفال " + Db.Scalar("SELECT Label FROM Closings WHERE Id=@p0", id) + ". اطبع التقرير أو أرسله واتساب لصاحب رأس المال.", false);
             }
             catch (Exception ex) { Status(ex.Message, true); }
+        }
+
+        void PrintReport(bool preview)
+        {
+            int id = CurrentClosing();
+            if (id == 0) { Status("اختر إقفالاً من السجل.", true); return; }
+            try { PerfOutput.Print(this, MonthClose.ReportDoc(id), "طباعة تقرير الإقفال", preview); }
+            catch (Exception ex) { Status("تعذّرت الطباعة: " + ex.Message, true); }
+        }
+
+        void SendImage()
+        {
+            int id = CurrentClosing();
+            if (id == 0) { Status("اختر إقفالاً من السجل.", true); return; }
+            try
+            {
+                var doc = MonthClose.ReportDoc(id);
+                using (var img = PerfOutput.Image(doc))
+                    WhatsApp.Send(this, img, Db.Get(PerfOutput.KeyWhatsApp, ""), doc.Name, doc.Name,
+                        "افتح محادثة شريكك لإرسال التقرير (رقم واتساب التقارير يُكتب في الإعدادات).");
+            }
+            catch (Exception ex) { Status("تعذّر الإرسال: " + ex.Message, true); }
         }
 
         void CopyReport()

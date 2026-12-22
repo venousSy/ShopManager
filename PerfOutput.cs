@@ -29,6 +29,7 @@ namespace ShopManager
     /// <summary>جدول من اليمين: العمود الأول نص عربي، والباقي أرقام في الوسط.</summary>
     public sealed class PerfTable : PerfBlock
     {
+        /// <summary>عناوين الأعمدة. null = بلا سطر عناوين.</summary>
         public string[] Heads;
         public float[] Weights;
         public List<string[]> Rows = new List<string[]>();
@@ -354,7 +355,7 @@ namespace ShopManager
             return heat;
         }
 
-        static void Footer(PerfDoc doc)
+        internal static void Footer(PerfDoc doc)
         {
             string who = Session.User != null ? Session.User.Name : "";
             doc.Text("أُنتج على جهاز " + HandoverReport.ThisMachine() + (who != "" ? "، المستخدم: " + who : ""), PerfRole.Small, true);
@@ -511,8 +512,8 @@ namespace ShopManager
             };
 
             if (st.Receipt && draw) g.DrawLine(solid, L, y, L + W, y);
-            y += drawRow(t.Heads, true, st.Receipt ? (Color?)null : Color.FromArgb(232, 232, 232), -1);
-            if (st.Receipt) { if (draw) g.DrawLine(solid, L, y, L + W, y); y += 1; }
+            if (t.Heads != null) y += drawRow(t.Heads, true, st.Receipt ? (Color?)null : Color.FromArgb(232, 232, 232), -1);
+            if (st.Receipt && t.Heads != null) { if (draw) g.DrawLine(solid, L, y, L + W, y); y += 1; }
             for (int r = 0; r < t.Rows.Count; r++)
             {
                 Color back;
@@ -647,11 +648,16 @@ namespace ShopManager
         /// <summary>يطبع الإيصال أو يعرض معاينته. automatic: لا رسائل ولا معاينة (للطباعة التلقائية)، ويعيد false إن لم يُطبع.</summary>
         public static bool Print(IWin32Window owner, PerfReport rep, bool preview, bool automatic = false)
         {
-            var doc = PerfDocBuilder.Build(rep, true, ReceiptProfit);
+            return Print(owner, PerfDocBuilder.Build(rep, true, ReceiptProfit), "طباعة تقرير الأداء", preview, automatic);
+        }
+
+        /// <summary>طباعة أي مستند على ورق 80mm (تقرير الأداء، تقرير الإقفال الشهري). auditOp: اسم العملية في سجل التعديلات.</summary>
+        public static bool Print(IWin32Window owner, PerfDoc doc, string auditOp, bool preview, bool automatic = false)
+        {
             float height = ReceiptHeight(doc);
             using (var pd = new PrintDocument { DocumentName = doc.Name })
             {
-                Audit.WhenPrinted(pd, "طباعة تقرير الأداء", doc.Name + (automatic ? " (تلقائياً)" : ""));
+                Audit.WhenPrinted(pd, auditOp, doc.Name + (automatic ? " (تلقائياً)" : ""));
                 string printer = Db.Get("receipt_printer", "");
                 if (printer != "")
                 {
@@ -695,7 +701,11 @@ namespace ShopManager
         /// <summary>صورة التقرير بعرض 1000 نقطة.</summary>
         public static Bitmap Image(PerfReport rep, bool withProfit)
         {
-            var doc = PerfDocBuilder.Build(rep, false, withProfit);
+            return Image(PerfDocBuilder.Build(rep, false, withProfit));
+        }
+
+        public static Bitmap Image(PerfDoc doc)
+        {
             var st = PerfStyle.ForImage();
             float h;
             using (var b0 = new Bitmap(1, 1))
