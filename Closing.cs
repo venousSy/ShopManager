@@ -24,8 +24,21 @@ namespace ShopManager
 
         public sealed class PartnerLine { public int Id; public string Name; public double Pct; public double Share, Loss, Reinvest; }
 
+        /// <summary>
+        /// ربح المبيعات بالليرة لفترة الإقفال نفسها. للشرح فقط: التوزيع على نمو رأس المال بالدولار.
+        /// المصاريف كلها، حتى ما دفعه شريك من جيبه (فهو يُطرح من الربح بالدولار أيضاً).
+        /// </summary>
+        public sealed class Pnl
+        {
+            public double Sales, Cogs, Expenses, Damages, BadDebts, AssetLoss;
+            public double CountDiff;              // زيادة الجرد − نقصه
+            public double Gross { get { return Sales - Cogs; } }
+            public double Net(double cashDiff) { return Money.R(Gross - Expenses - Damages - BadDebts - AssetLoss + CountDiff + cashDiff); }
+        }
+
         public sealed class Calc
         {
+            public Pnl P = new Pnl();
             public DataRow Prev;                 // آخر لقطة سارية (الاستلام أو الإقفال السابق)
             public string FromAt, ToAt;
             public CapitalFigures F;              // أرقام الآن
@@ -94,6 +107,8 @@ namespace ShopManager
             c.DepReimburse = Db.D(Db.Scalar("SELECT IFNULL(SUM(m.AmountUsd),0) FROM PartnerMoves m JOIN Expenses e ON e.Id=m.ExpenseId " +
                                             "WHERE m.Kind='reimburse' AND " + prevCond + " AND e.Id<=@p1", c.FromAt, curMark));
 
+            c.P = PeriodPnl(c.FromAt, c.ToAt, prevCond, curMark);
+
             DataRow lastC = LastClosing();
             c.CarriedIn = lastC == null ? 0 : Db.D(lastC["CarryOutUsd"]);
             c.AssetsPending = Math.Round(Assets.PendingSplitUsd(), 2);
@@ -103,6 +118,53 @@ namespace ShopManager
                 c.Lines.Add(new PartnerLine { Id = Convert.ToInt32(r["Id"]), Name = Convert.ToString(r["Name"]), Pct = Db.D(r["ProfitPct"]) });
             return c;
         }
+
+        /// <summary>expCond: شرط أول الفترة للمصاريف (بالرقم، انظر Preview)، على الجدول e و@p0 = بداية الفترة.</summary>
+        static Pnl PeriodPnl(string from, string to, string expCond, long lastExpense)
+        {
+            double Q(string sql) { return Db.D(Db.Scalar(sql, from, to)); }
+            string W(string col) { return col + ">@p0 AND " + col + "<=@p1"; }
+            return new Pnl
+            {
+                Sales = Q("SELECT IFNULL(SUM(Net),0) FROM Sales WHERE " + W("Date")) - Q("SELECT IFNULL(SUM(Total),0) FROM SaleReturns WHERE " + W("Date")),
+                Cogs = Q("SELECT IFNULL(SUM(si.Qty*si.UnitCost),0) FROM SaleItems si JOIN Sales s ON s.Id=si.SaleId WHERE " + W("s.Date"))
+                     - Q("SELECT IFNULL(SUM(ri.Qty*ri.UnitCost),0) FROM SaleReturnItems ri JOIN SaleReturns r ON r.Id=ri.ReturnId WHERE " + W("r.Date")),
+                Expenses = Db.D(Db.Scalar("SELECT IFNULL(SUM(e.Amount),0) FROM Expenses e WHERE " + expCond + " AND e.Id<=@p1", from, lastExpense)),
+                Damages = Q("SELECT IFNULL(SUM(Qty*UnitCost),0) FROM StockLosses WHERE " + W("Date")),
+                BadDebts = Q("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE WriteOff=1 AND " + W("Date")),
+                AssetLoss = Q("SELECT IFNULL(SUM(AmountUsd*IFNULL(DisposeRate,Rate) - IFNULL(DisposeSyp,0)),0) FROM FixedAssets WHERE DisposedAt IS NOT NULL AND " + W("DisposedAt")),
+                CountDiff = Q("SELECT IFNULL(SUM(IFNULL(Surplus,0)-IFNULL(Shortage,0)),0) FROM StockCounts WHERE Status='done' AND Kind<>'opening' AND " + W("ClosedAt"))
+            };
+        }
+
+        /// <summary>أسطر "ربح المبيعات" [البند، القيمة] للشاشة والتقرير. المبالغ موجبة دائماً والإشارة في اسم البند (السالب ينقلب بجانب العربي).</summary>
+        public static List<string[]> PnlLines(Pnl p, double cashDiff, double rate, double startRate, double profitUsd)
+        {
+            var L = new List<string[]>();
+            void A(string k, string v) { L.Add(new[] { k, v }); }
+            void Opt(string minus, string plus, double loss) { if (Math.Abs(loss) >= 0.5) A(loss > 0 ? "− " + minus : "+ " + plus, S(Math.Abs(loss))); }
+            A(p.Sales >= 0 ? "صافي المبيعات (بعد المرتجعات)" : "المرتجعات أكثر من المبيعات بـ", S(Math.Abs(p.Sales)));
+            A("− تكلفة البضاعة المباعة", S(Math.Abs(p.Cogs)));
+            A(p.Gross >= 0 ? "مجمل الربح" : "مجمل الخسارة", S(Math.Abs(p.Gross)));
+            A("− المصاريف", S(p.Expenses));
+            Opt("تالف ومنتهي الصلاحية", "تالف", p.Damages);
+            Opt("ديون معدومة", "ديون معدومة", p.BadDebts);
+            Opt("خسارة بيع أو شطب أصول", "ربح بيع أصول", p.AssetLoss);
+            Opt("نقص الجرد", "زيادة الجرد", -p.CountDiff);
+            Opt("نقص الصندوق", "زيادة الصندوق", -cashDiff);
+            double net = p.Net(cashDiff), netUsd = Math.Round(net / rate, 2), diff = Math.Round(profitUsd - netUsd, 2);
+            string what = net >= 0 ? "صافي ربح المبيعات" : "صافي خسارة المبيعات";
+            A(what, S(Math.Abs(net)));
+            A(what + " بالدولار", U(Math.Abs(netUsd)));
+            if (startRate > 0 && Math.Abs(startRate - rate) >= 0.005) A("سعر الصرف أول الفترة", startRate.ToString("0.##", Inv));
+            if (Math.Abs(diff) < 0.05) A(PnlSame, U(0));
+            else A("ربح الشهر " + (diff > 0 ? "أعلى" : "أقل") + " منه بـ", U(Math.Abs(diff)));
+            return L;
+        }
+
+        public const string PnlSame = "الفرق عن ربح الشهر";
+        public const string PnlHead = "ربح المبيعات بالليرة (للشرح فقط)";
+        public const string PnlWhy = "الفرق سببه تغيّر سعر الصرف وأسعار الشراء، والأصناف ذات المخزون السالب أو بلا سعر شراء. التوزيع على ربح الشهر.";
 
         /// <summary>يوزّع مبلغاً على الشركاء بنسبهم بخانتين، والباقي من التقريب على الأخير (المجموع مطابق تماماً).</summary>
         static double[] Split(double amount, List<PartnerLine> lines)
@@ -154,10 +216,12 @@ namespace ShopManager
                 var tag = Audit.Tag(cn, tx, "الإقفال الشهري " + label, false);
                 long snap = Capital.InsertSnapshot(cn, tx, Kind, c.ToAt, c.F, cashSyp, cashUsd, c.F.Uncounted, countId, "إقفال " + label);
                 Db.ExecTx(cn, tx, "INSERT INTO Closings(Label,SnapshotId,PrevSnapshotId,FromAt,ToAt,Rate,StartUsd,EndUsd,GrowthUsd,DepositsUsd,WithdrawalsUsd,ProfitUsd," +
-                                  "CarriedInUsd,DistributableUsd,LossAction,CarryOutUsd,AssetsSplitUsd,CashComputed,CashCounted,Note,UserId,CreatedAt,Void) " +
-                                  "VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10,@p11,@p12,@p13,@p14,@p15,@p16,@p17,@p18,@p19,@p20,@p21,0)",
+                                  "CarriedInUsd,DistributableUsd,LossAction,CarryOutUsd,AssetsSplitUsd,CashComputed,CashCounted,Note,UserId,CreatedAt,Void," +
+                                  "PnlSales,PnlCogs,PnlExpenses,PnlDamages,PnlBadDebts,PnlAssetLoss,PnlCountDiff) " +
+                                  "VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10,@p11,@p12,@p13,@p14,@p15,@p16,@p17,@p18,@p19,@p20,@p21,0,@p22,@p23,@p24,@p25,@p26,@p27,@p28)",
                           label, snap, Convert.ToInt64(c.Prev["Id"]), c.FromAt, c.ToAt, c.F.Rate, c.StartUsd, c.EndUsd, c.Growth, Math.Round(c.Deposits, 2), Math.Round(c.Withdrawals, 2), c.Profit,
-                          c.CarriedIn, c.Distributable, lossAction, Math.Round(carryOut, 2), c.AssetsPending, Money.R(c.CashComputed), c.CashCounted, note ?? "", Session.User?.Id, c.ToAt);
+                          c.CarriedIn, c.Distributable, lossAction, Math.Round(carryOut, 2), c.AssetsPending, Money.R(c.CashComputed), c.CashCounted, note ?? "", Session.User?.Id, c.ToAt,
+                          c.P.Sales, c.P.Cogs, c.P.Expenses, c.P.Damages, c.P.BadDebts, c.P.AssetLoss, c.P.CountDiff);
                 closingId = (int)Db.LastId(cn, tx);
                 void Move(PartnerLine p, string kind, double usd, string text)
                 {
@@ -262,13 +326,22 @@ namespace ShopManager
             string a = Convert.ToString(cl["LossAction"]);
             if (a == Cover) A("القرار", "غُطّيت الآن من أرصدة الشركاء");
             if (a == Carry) A("القرار", "رُحّلت للشهر القادم: " + U(Db.D(cl["CarryOutUsd"])));
+            if (!(cl["PnlSales"] is DBNull))
+            {
+                var p = new Pnl { Sales = Db.D(cl["PnlSales"]), Cogs = Db.D(cl["PnlCogs"]), Expenses = Db.D(cl["PnlExpenses"]), Damages = Db.D(cl["PnlDamages"]),
+                                  BadDebts = Db.D(cl["PnlBadDebts"]), AssetLoss = Db.D(cl["PnlAssetLoss"]), CountDiff = Db.D(cl["PnlCountDiff"]) };
+                double startRate = Db.D(Db.Scalar("SELECT Rate FROM CapitalSnapshots WHERE Id=@p0", Convert.ToInt64(cl["PrevSnapshotId"])));
+                A(PnlHead, "");
+                L.AddRange(PnlLines(p, diff, Db.D(cl["Rate"]), startRate, Db.D(cl["ProfitUsd"])));
+                if (L[L.Count - 1][0] != PnlSame) A("توضيح", PnlWhy);
+            }
             A("الشركاء", "");
             foreach (DataRow m in Db.Query("SELECT p.Name, m.Kind, m.AmountUsd FROM PartnerMoves m JOIN Partners p ON p.Id=m.PartnerId WHERE m.ClosingId=@p0 ORDER BY p.Id, m.Id", closingId).Rows)
                 A(m["Name"] + ": " + Partners.KindName(Convert.ToString(m["Kind"])), U(Db.D(m["AmountUsd"])));
-            foreach (DataRow p in Partners.List(true).Rows)
+            foreach (DataRow pr in Partners.List(true).Rows)
             {
-                A(p["Name"] + " الآن: رأس ماله", U(Db.D(p["CapitalUsd"])));
-                A(p["Name"] + " الآن: رصيد أرباحه", U(Db.D(p["ProfitUsd"])));
+                A(pr["Name"] + " الآن: رأس ماله", U(Db.D(pr["CapitalUsd"])));
+                A(pr["Name"] + " الآن: رصيد أرباحه", U(Db.D(pr["ProfitUsd"])));
             }
             if (Convert.ToString(cl["Note"]) != "") A("ملاحظة", Convert.ToString(cl["Note"]));
             return L;
@@ -292,10 +365,10 @@ namespace ShopManager
                 string k = lines[i][0], v = lines[i][1];
                 if (v == "") { doc.Text(k, PerfRole.Heading, false, true); t = null; continue; }
                 if (v.EndsWith(" ل.س")) { v = v.Substring(0, v.Length - 4); k += " (ل.س)"; }
-                else if (!v.EndsWith(" $") && !char.IsDigit(v[v.Length - 1]) || k == "ملاحظة" || k == "القرار") { doc.Text(k + ": " + v, PerfRole.Body, false, true); t = null; continue; }
+                else if (!v.EndsWith(" $") && !char.IsDigit(v[v.Length - 1]) || k == "ملاحظة" || k == "القرار" || k == "توضيح") { doc.Text(k + ": " + v, PerfRole.Body, false, true); t = null; continue; }
                 if (t == null) { t = new PerfTable { Weights = new[] { 62f, 38f } }; doc.Blocks.Add(t); }
                 string name = lines[i][0];
-                if (name == "ربح الشهر" || name == "الموزّع على الشركاء" || name == "الخسارة" || name == "رأس المال بالدولار")
+                if (name == "ربح الشهر" || name == "الموزّع على الشركاء" || name == "الخسارة" || name == "رأس المال بالدولار" || name.StartsWith("صافي ربح المبيعات") || name.StartsWith("صافي خسارة المبيعات"))
                 {
                     t.Bold.Add(t.Rows.Count);
                     t.Back[t.Rows.Count] = name == "الخسارة" ? Color.FromArgb(252, 225, 225) : Color.FromArgb(221, 235, 247);
@@ -381,6 +454,7 @@ namespace ShopManager
             if (!canEdit) Status("للعرض فقط: الإقفال يحتاج صلاحية (حسابات الشركاء).", true);
             Recalc();
             LoadHistory();
+            Shown += (a, b) => Fill();     // تلوين الأسطر لا يثبت قبل ظهور النافذة
         }
 
         void Status(string msg, bool error) { lblStatus.ForeColor = error ? Color.Firebrick : Color.DarkGreen; lblStatus.Text = msg; }
@@ -450,6 +524,9 @@ namespace ShopManager
                 t.Rows.Add(p.Name + " (" + p.Pct.ToString("0.##", Inv) + "%)", parts.Count == 0 ? "—" : string.Join("   |   ", parts));
             }
             if (c.AssetsPending > 0) t.Rows.Add("أصول اشتُريت من الصندوق (تُقسم في هذا الإقفال)", U(c.AssetsPending));
+            H(MonthClose.PnlHead);
+            foreach (var l in MonthClose.PnlLines(c.P, c.CashCounted - c.CashComputed, c.F.Rate, Db.D(c.Prev["Rate"]), c.Profit)) t.Rows.Add(l[0], l[1]);
+            if (Convert.ToString(t.Rows[t.Rows.Count - 1][0]) != MonthClose.PnlSame) t.Rows.Add("توضيح", MonthClose.PnlWhy);
             grid.DataSource = t;
             UI.Col(grid, 0).FillWeight = 50; UI.Col(grid, 1).FillWeight = 50;
             foreach (DataGridViewRow r in grid.Rows)

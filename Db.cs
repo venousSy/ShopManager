@@ -767,6 +767,8 @@ namespace ShopManager
                  "FromAt TEXT NOT NULL, ToAt TEXT NOT NULL, Rate REAL, StartUsd REAL, EndUsd REAL, GrowthUsd REAL, DepositsUsd REAL, WithdrawalsUsd REAL, ProfitUsd REAL, " +
                  "CarriedInUsd REAL, DistributableUsd REAL, LossAction TEXT, CarryOutUsd REAL, AssetsSplitUsd REAL, CashComputed REAL, CashCounted REAL, " +
                  "Note TEXT, UserId INTEGER, CreatedAt TEXT, Void INTEGER DEFAULT 0, VoidReason TEXT)");
+            // ربح المبيعات بالليرة لفترة الإقفال (للشرح بجانب الربح بالدولار): محفوظ وقت الاعتماد، NULL في إقفال أقدم من هذه الميزة
+            foreach (var col in new[] { "PnlSales", "PnlCogs", "PnlExpenses", "PnlDamages", "PnlBadDebts", "PnlAssetLoss", "PnlCountDiff" }) AddCol("Closings", col, "REAL");
 
             // اختصارات فاتورة البيع (رصيد، بذر، عرق بلدي بأحجامه): أول تشغيل فقط
             QuickKeys.Seed();
