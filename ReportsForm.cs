@@ -54,10 +54,12 @@ namespace ShopManager
             // ---- الأرباح للفترة ----
             double revenue = Db.D(Db.Scalar("SELECT IFNULL(SUM(Net),0) FROM Sales WHERE substr(Date,1,10) BETWEEN @p0 AND @p1", d1, d2));
             long invoices = Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM Sales WHERE substr(Date,1,10) BETWEEN @p0 AND @p1", d1, d2));
-            double cogs = Db.D(Db.Scalar("SELECT IFNULL(SUM(si.Qty*si.UnitCost),0) FROM SaleItems si JOIN Sales s ON s.Id=si.SaleId WHERE substr(s.Date,1,10) BETWEEN @p0 AND @p1", d1, d2));
+            double cogs = Db.D(Db.Scalar("SELECT IFNULL(SUM(si.Qty*" + Sql.Cost("si") + "),0) FROM SaleItems si JOIN Sales s ON s.Id=si.SaleId WHERE substr(s.Date,1,10) BETWEEN @p0 AND @p1", d1, d2));
+            // منها تكلفة مقدّرة: سطور بلا سعر شراء (Sql.Cost)
+            double cogsEst = Db.D(Db.Scalar("SELECT IFNULL(SUM(si.Qty*" + Sql.Cost("si") + "),0) FROM SaleItems si JOIN Sales s ON s.Id=si.SaleId WHERE IFNULL(si.UnitCost,0)<=0 AND substr(s.Date,1,10) BETWEEN @p0 AND @p1", d1, d2));
             double expenses = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Expenses WHERE substr(Date,1,10) BETWEEN @p0 AND @p1", d1, d2));
             double retTotal = Db.D(Db.Scalar("SELECT IFNULL(SUM(Total),0) FROM SaleReturns WHERE substr(Date,1,10) BETWEEN @p0 AND @p1", d1, d2));
-            double retCost = Db.D(Db.Scalar("SELECT IFNULL(SUM(ri.Qty*ri.UnitCost),0) FROM SaleReturnItems ri JOIN SaleReturns r ON r.Id=ri.ReturnId WHERE substr(r.Date,1,10) BETWEEN @p0 AND @p1", d1, d2));
+            double retCost = Db.D(Db.Scalar("SELECT IFNULL(SUM(ri.Qty*" + Sql.Cost("ri") + "),0) FROM SaleReturnItems ri JOIN SaleReturns r ON r.Id=ri.ReturnId WHERE substr(r.Date,1,10) BETWEEN @p0 AND @p1", d1, d2));
             revenue -= retTotal;
             cogs -= retCost;
             double gross = revenue - cogs;
@@ -89,6 +91,7 @@ namespace ShopManager
             t.Rows.Add("صافي المبيعات (بعد الخصم وبعد خصم المرتجعات)", Fmt(revenue) + " ل.س");
             if (retTotal > 0) t.Rows.Add("منها مرتجعات مبيعات مخصومة", Fmt(retTotal) + " ل.س");
             t.Rows.Add("تكلفة البضاعة المباعة", Fmt(cogs) + " ل.س");
+            if (cogsEst >= 0.5) t.Rows.Add("   منها تكلفة مقدّرة لبيعات بلا سعر شراء (باعتبار ربحها 15%)", Fmt(cogsEst) + " ل.س");
             t.Rows.Add("مجمل الربح", Fmt(gross) + " ل.س");
             if (gifts != 0) t.Rows.Add("منها تكلفة الهدايا (داخلة في تكلفة المباع)", Fmt(gifts) + " ل.س");
             t.Rows.Add("المصاريف", Fmt(expenses) + " ل.س");
@@ -199,7 +202,7 @@ namespace ShopManager
             string d1 = dtFrom.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             string d2 = dtTo.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             grid.DataSource = Db.Query(
-                "SELECT si.Name AS \"الصنف\", SUM(si.Qty) AS \"الكمية المباعة\", SUM(si.Qty*si.UnitPrice) AS \"المبيعات\", SUM(si.Qty*(si.UnitPrice-si.UnitCost)) AS \"الربح\" " +
+                "SELECT si.Name AS \"الصنف\", SUM(si.Qty) AS \"الكمية المباعة\", SUM(si.Qty*si.UnitPrice) AS \"المبيعات\", SUM(si.Qty*(si.UnitPrice-" + Sql.Cost("si") + ")) AS \"الربح\" " +
                 "FROM SaleItems si JOIN Sales s ON s.Id=si.SaleId WHERE substr(s.Date,1,10) BETWEEN @p0 AND @p1 " +
                 "GROUP BY si.Name ORDER BY 4 DESC LIMIT 100", d1, d2);
             UI.Col(grid, 0).FillWeight = 160;

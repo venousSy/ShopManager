@@ -389,12 +389,12 @@ namespace ShopManager
                 u.Net = Db.D(r["Net"]); u.Cash = Db.D(r["Paid"]); u.Credit = Db.D(r["Rem"]); u.Discount = Db.D(r["Disc"]);
             }
 
-            // تكلفة البضاعة، والهدايا (سعرها 0 فقيمتها تكلفتها)، والمبيعات بلا تكلفة (تضخّم الربح)
+            // تكلفة البضاعة، والهدايا (سعرها 0 فقيمتها تكلفتها)، والمبيعات بلا تكلفة (ربحها مقدّر 15%، انظر Sql.Cost)
             foreach (DataRow r in Db.Query(
-                "SELECT IFNULL(s.UserId,0) AS U, IFNULL(SUM(si.Qty*si.UnitCost),0) AS Cogs, " +
+                "SELECT IFNULL(s.UserId,0) AS U, IFNULL(SUM(si.Qty*" + Sql.Cost("si") + "),0) AS Cogs, " +
                 "IFNULL(SUM(CASE WHEN IFNULL(si.UnitCost,0)<=0 AND si.Qty*si.UnitPrice>0 THEN si.Qty*si.UnitPrice ELSE 0 END),0) AS Zero, " +
                 "IFNULL(SUM(CASE WHEN IFNULL(si.Gift,0)<>0 THEN 1 ELSE 0 END),0) AS G, " +
-                "IFNULL(SUM(CASE WHEN IFNULL(si.Gift,0)<>0 THEN si.Qty*si.UnitCost ELSE 0 END),0) AS GC " +
+                "IFNULL(SUM(CASE WHEN IFNULL(si.Gift,0)<>0 THEN si.Qty*" + Sql.Cost("si") + " ELSE 0 END),0) AS GC " +
                 "FROM SaleItems si JOIN Sales s ON s.Id=si.SaleId WHERE s.Date>=@p0 AND s.Date<@p1 GROUP BY 1", from, to).Rows)
             {
                 var u = U(r["U"]);
@@ -412,7 +412,7 @@ namespace ShopManager
                 u.Returns = Convert.ToInt64(r["N"]); u.RetTotal = Db.D(r["T"]);
             }
             foreach (DataRow r in Db.Query(
-                "SELECT " + seller + " AS U, IFNULL(SUM(ri.Qty*ri.UnitCost),0) AS C " +
+                "SELECT " + seller + " AS U, IFNULL(SUM(ri.Qty*" + Sql.Cost("ri") + "),0) AS C " +
                 "FROM SaleReturnItems ri JOIN SaleReturns r ON r.Id=ri.ReturnId LEFT JOIN Sales sa ON sa.Id=r.SaleId " +
                 "WHERE r.Date>=@p0 AND r.Date<@p1 GROUP BY 1", from, to).Rows)
                 U(r["U"]).RetCost = Db.D(r["C"]);
@@ -518,7 +518,7 @@ namespace ShopManager
             var list = new List<PerfItem>();
             foreach (DataRow r in Db.Query(
                 "SELECT si.Name AS N, IFNULL(SUM(si.Qty),0) AS Q, IFNULL(SUM(si.Qty*si.UnitPrice),0) AS A, " +
-                "IFNULL(SUM(si.Qty*(si.UnitPrice-IFNULL(si.UnitCost,0))),0) AS P, COUNT(DISTINCT s.Id) AS I " +
+                "IFNULL(SUM(si.Qty*(si.UnitPrice-" + Sql.Cost("si") + ")),0) AS P, COUNT(DISTINCT s.Id) AS I " +
                 "FROM SaleItems si JOIN Sales s ON s.Id=si.SaleId " +
                 "WHERE s.Date>=@p0 AND s.Date<@p1 AND IFNULL(si.Gift,0)=0 " +
                 "GROUP BY si.Name ORDER BY " + (order == "Q" ? "Q" : "A") + " DESC, N LIMIT 10", p.From, p.To).Rows)

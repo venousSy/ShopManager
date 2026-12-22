@@ -263,6 +263,17 @@ namespace ShopManager
     /// <summary>استعلامات مشتركة لأرصدة الزبائن والموردين (الموردون بعملتين: دولار وليرة). المرتجعات محسوبة.</summary>
     public static class Sql
     {
+        /// <summary>
+        /// كلفة القطعة لحساب الربح، لسطر بيع أو مرتجع (alias): المسجّلة، وإن لم تُسجَّل (0) فتُقدَّر من سعر البيع
+        /// بربح 15% على الكلفة: الكلفة = السعر ÷ 1.15. التقدير عند العرض فقط: UnitCost يبقى 0 في القاعدة،
+        /// فتبقى السطور ظاهرة في شاشة "أصناف بلا سعر شراء" ويحل السعر الحقيقي محل التقدير عند إدخاله.
+        /// </summary>
+        public static string Cost(string alias)
+        {
+            string f = (1 + ProductsForm.DefaultProfitMargin).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return "(CASE WHEN IFNULL(" + alias + ".UnitCost,0)>0 THEN " + alias + ".UnitCost ELSE IFNULL(" + alias + ".UnitPrice,0)/" + f + " END)";
+        }
+
         /// <summary>رصيد الزبون = الرصيد الافتتاحي + صافي الدفتر القديم + المتبقي من فواتيره − دفعاته − ما خُصم من دينه بالمرتجعات.</summary>
         public static string CustBal(string idExpr)
         {

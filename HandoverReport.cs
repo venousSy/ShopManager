@@ -87,10 +87,10 @@ namespace ShopManager
             DataRow s = Db.Query("SELECT COUNT(*) AS N, IFNULL(SUM(s.Net),0) AS Net, IFNULL(SUM(s.Paid),0) AS Paid, IFNULL(SUM(s.Remaining),0) AS Rem, IFNULL(SUM(s.Discount),0) AS Disc FROM Sales s WHERE " + ws, ps).Rows[0];
             st.Invoices = Convert.ToInt64(s["N"]);
             st.Net = Db.D(s["Net"]); st.Paid = Db.D(s["Paid"]); st.Credit = Db.D(s["Rem"]); st.Discount = Db.D(s["Disc"]);
-            st.Cogs = Db.D(Db.Scalar("SELECT IFNULL(SUM(si.Qty*si.UnitCost),0) FROM SaleItems si JOIN Sales s ON s.Id=si.SaleId WHERE " + ws, ps));
+            st.Cogs = Db.D(Db.Scalar("SELECT IFNULL(SUM(si.Qty*" + Sql.Cost("si") + "),0) FROM SaleItems si JOIN Sales s ON s.Id=si.SaleId WHERE " + ws, ps));
             DataRow r = Db.Query("SELECT IFNULL(SUM(r.Total),0) AS T, IFNULL(SUM(r.RefundCash),0) AS C FROM SaleReturns r WHERE " + wr, pr).Rows[0];
             st.RetTotal = Db.D(r["T"]); st.RetCash = Db.D(r["C"]);
-            st.RetCost = Db.D(Db.Scalar("SELECT IFNULL(SUM(ri.Qty*ri.UnitCost),0) FROM SaleReturnItems ri JOIN SaleReturns r ON r.Id=ri.ReturnId WHERE " + wr, pr));
+            st.RetCost = Db.D(Db.Scalar("SELECT IFNULL(SUM(ri.Qty*" + Sql.Cost("ri") + "),0) FROM SaleReturnItems ri JOIN SaleReturns r ON r.Id=ri.ReturnId WHERE " + wr, pr));
             st.Expenses = Db.D(Db.Scalar("SELECT IFNULL(SUM(x.Amount),0) FROM Expenses x WHERE " + wx, px));
             st.CustPay = Db.D(Db.Scalar("SELECT IFNULL(SUM(py.Amount),0) FROM Payments py WHERE py.PartyType='C' AND IFNULL(py.WriteOff,0)=0 AND " + wp, pp));
             return st;
@@ -116,7 +116,7 @@ namespace ShopManager
         /// <summary>كل أصناف فواتير البيع في النطاق، مع سطر لخصم كل فاتورة.</summary>
         public static DataTable SaleLines(long from, long to, bool profits)
         {
-            string profitCol = profits ? ", si.Qty*(si.UnitPrice-si.UnitCost) AS \"الربح\"" : "";
+            string profitCol = profits ? ", si.Qty*(si.UnitPrice-" + Sql.Cost("si") + ") AS \"الربح\"" : "";
             string profitDisc = profits ? ", -s.Discount" : "";
             // "s.Id + 0" لا "s.Id": DataTable.Load يجعل Id الخام مفتاحاً فيدمج الأسطر
             var t = Db.Query(

@@ -127,8 +127,8 @@ namespace ShopManager
             return new Pnl
             {
                 Sales = Q("SELECT IFNULL(SUM(Net),0) FROM Sales WHERE " + W("Date")) - Q("SELECT IFNULL(SUM(Total),0) FROM SaleReturns WHERE " + W("Date")),
-                Cogs = Q("SELECT IFNULL(SUM(si.Qty*si.UnitCost),0) FROM SaleItems si JOIN Sales s ON s.Id=si.SaleId WHERE " + W("s.Date"))
-                     - Q("SELECT IFNULL(SUM(ri.Qty*ri.UnitCost),0) FROM SaleReturnItems ri JOIN SaleReturns r ON r.Id=ri.ReturnId WHERE " + W("r.Date")),
+                Cogs = Q("SELECT IFNULL(SUM(si.Qty*" + Sql.Cost("si") + "),0) FROM SaleItems si JOIN Sales s ON s.Id=si.SaleId WHERE " + W("s.Date"))
+                     - Q("SELECT IFNULL(SUM(ri.Qty*" + Sql.Cost("ri") + "),0) FROM SaleReturnItems ri JOIN SaleReturns r ON r.Id=ri.ReturnId WHERE " + W("r.Date")),
                 Expenses = Db.D(Db.Scalar("SELECT IFNULL(SUM(e.Amount),0) FROM Expenses e WHERE " + expCond + " AND e.Id<=@p1", from, lastExpense)),
                 Damages = Q("SELECT IFNULL(SUM(Qty*UnitCost),0) FROM StockLosses WHERE " + W("Date")),
                 BadDebts = Q("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE WriteOff=1 AND " + W("Date")),

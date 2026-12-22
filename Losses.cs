@@ -112,7 +112,7 @@ namespace ShopManager
         {
             damages = Db.D(Db.Scalar("SELECT IFNULL(SUM(Qty*UnitCost),0) FROM StockLosses WHERE substr(Date,1,10) BETWEEN @p0 AND @p1", d1, d2));
             badDebts = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE WriteOff=1 AND substr(Date,1,10) BETWEEN @p0 AND @p1", d1, d2));
-            gifts = Db.D(Db.Scalar("SELECT IFNULL(SUM(si.Qty*si.UnitCost),0) FROM SaleItems si JOIN Sales s ON s.Id=si.SaleId WHERE IFNULL(si.Gift,0)<>0 AND substr(s.Date,1,10) BETWEEN @p0 AND @p1", d1, d2));
+            gifts = Db.D(Db.Scalar("SELECT IFNULL(SUM(si.Qty*" + Sql.Cost("si") + "),0) FROM SaleItems si JOIN Sales s ON s.Id=si.SaleId WHERE IFNULL(si.Gift,0)<>0 AND substr(s.Date,1,10) BETWEEN @p0 AND @p1", d1, d2));
         }
     }
 

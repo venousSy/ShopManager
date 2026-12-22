@@ -361,7 +361,7 @@ namespace ShopManager
                         (rep.InProgress ? "، حتى نفس الوقت لأن الفترة لم تنتهِ" : "") + ". مرّر الفأرة على الخانة للتفاصيل.";
             if (rep.Users.Any(u => u.Id == 0)) note += " «" + Perf.UnknownUser + "» = فواتير قديمة من قبل إضافة المستخدمين.";
             if (profits && rep.Total.ZeroCostSales > 0.5)
-                note += "\n⚠ مبيعات بلا سعر تكلفة: " + rep.Total.ZeroCostSales.ToString("N0") + " ل.س، رِبحها محسوب كاملاً، فالربح الحقيقي أقل.";
+                note += "\n⚠ مبيعات بلا سعر تكلفة: " + rep.Total.ZeroCostSales.ToString("N0") + " ل.س، رِبحها مقدّر بنسبة 15% على الكلفة حتى يُدخل سعر الشراء.";
             noteUsers.Height = 34 + 22 * note.Count(ch => ch == '\n') + 10;
             noteUsers.Text = rep.Users.Count == 0 ? "لا توجد مبيعات في هذه الفترة." : note;
         }
@@ -722,7 +722,7 @@ namespace ShopManager
             {
                 note += " هامش صافي الربح: " + MarginText(rep) + " (مقابل " + MarginText(prev) + "). المصاريف مؤرّخة باليوم فقط.";
                 if (rep.Total.ZeroCostSales > 0.5)
-                    note += "\n⚠ مبيعات بلا سعر تكلفة في هذه الفترة: " + rep.Total.ZeroCostSales.ToString("N0") + " ل.س، رِبحها محسوب كاملاً.";
+                    note += "\n⚠ مبيعات بلا سعر تكلفة في هذه الفترة: " + rep.Total.ZeroCostSales.ToString("N0") + " ل.س، رِبحها مقدّر بنسبة 15% على الكلفة.";
             }
             noteCompare.Text = note;
         }

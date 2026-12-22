@@ -328,7 +328,7 @@ namespace ShopManager
             }
 
             if (withProfit && t.ZeroCostSales > 0.5)
-                doc.Text("تنبيه: مبيعات بلا سعر تكلفة " + N(t.ZeroCostSales) + " ل.س، رِبحها محسوب كاملاً.", PerfRole.Small);
+                doc.Text("تنبيه: مبيعات بلا سعر تكلفة " + N(t.ZeroCostSales) + " ل.س، رِبحها مقدّر 15%.", PerfRole.Small);
             Footer(doc);
             return doc;
         }
