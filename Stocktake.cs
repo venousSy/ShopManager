@@ -73,9 +73,10 @@ namespace ShopManager
 
         /// <summary>
         /// يسجّل عدّ صنف. add: يضيف للمعدود (مسح متكرر)، وإلا يضع القيمة كما هي. qty null = إلغاء عدّه.
-        /// أول عدّ للصنف يحفظ مخزون البرنامج لحظتها. يعيد المعدود الجديد.
+        /// أول عدّ للصنف يحفظ مخزون البرنامج لحظتها. recount: عُدّ من جديد الآن، فيُحفظ مخزون البرنامج الآن بدل القديم.
+        /// يعيد المعدود الجديد.
         /// </summary>
-        public static double? SetCounted(int countId, int productId, double? qty, bool add)
+        public static double? SetCounted(int countId, int productId, double? qty, bool add, bool recount = false)
         {
             DataTable p = Db.Query("SELECT Name, IFNULL(Stock,0) AS Stock, IFNULL(OpenPrice,0) AS OP FROM Products WHERE Id=@p0", productId);
             if (p.Rows.Count == 0) throw new InvalidOperationException("الصنف غير موجود.");
@@ -93,9 +94,20 @@ namespace ShopManager
             double v = add && !first ? Db.D(cur) + qty.Value : qty.Value;
             v = Math.Round(v, 3);
             if (v < 0) throw new InvalidOperationException("العدد لا يكون سالباً.");
-            Db.Exec("UPDATE StockCountLines SET Counted=@p2, BookQty=CASE WHEN Counted IS NULL THEN @p3 ELSE BookQty END, EnteredAt=@p4, UserId=@p5 " +
-                    "WHERE CountId=@p0 AND ProductId=@p1", countId, productId, v, stock, Now, UserId);
+            Db.Exec("UPDATE StockCountLines SET Counted=@p2, BookQty=CASE WHEN Counted IS NULL OR @p6=1 THEN @p3 ELSE BookQty END, EnteredAt=@p4, UserId=@p5 " +
+                    "WHERE CountId=@p0 AND ProductId=@p1", countId, productId, v, stock, Now, UserId, recount ? 1 : 0);
             return v;
+        }
+
+        /// <summary>هل تغيّر مخزون البرنامج منذ عُدّ الصنف (بيع، شراء، مرتجع)؟ عندها تعديل المعدود قد يكون تصحيحاً أو عدّاً جديداً.</summary>
+        public static bool MovedSinceCount(int countId, int productId, out double book, out double stock)
+        {
+            book = stock = 0;
+            var t = Db.Query("SELECT IFNULL(l.BookQty,0) AS B, IFNULL(p.Stock,0) AS S FROM StockCountLines l JOIN Products p ON p.Id=l.ProductId " +
+                             "WHERE l.CountId=@p0 AND l.ProductId=@p1 AND l.Counted IS NOT NULL", countId, productId);
+            if (t.Rows.Count == 0) return false;
+            book = Db.D(t.Rows[0]["B"]); stock = Db.D(t.Rows[0]["S"]);
+            return Math.Abs(stock - book) > 0.0005;
         }
 
         public struct Result { public int Items, Zeroed, Removed; public double Shortage, Surplus, NegFix; public long NoCost; }
@@ -532,13 +544,38 @@ namespace ShopManager
             if (r == null) return;
             int pid = Convert.ToInt32(r["ProductId"]);
             double? q = r["Counted"] is DBNull ? (double?)null : Db.D(r["Counted"]);
+            string name = Convert.ToString(r["Name"]);
+            int count = countId;
+            // بعد انتهاء تحرير الخلية: قد تظهر نافذة سؤال
+            BeginInvoke((Action)(() =>
+            {
+                if (count != countId) return;
+                SaveEdit(pid, name, q);
+                LoadLines();
+            }));
+        }
+
+        void SaveEdit(int pid, string name, double? q)
+        {
             try
             {
-                Stocktake.SetCounted(countId, pid, q, false);
-                Status(q == null ? "أُلغي عدّ " + r["Name"] + "." : "✓ " + r["Name"] + ": المعدود " + q.Value.ToString("0.##", Inv), false);
+                bool recount = false;
+                double book, stock;
+                if (q != null && q.Value >= 0 && Stocktake.MovedSinceCount(countId, pid, out book, out stock))
+                {
+                    var ans = MessageBox.Show(this, name + "\n\nمخزون البرنامج تغيّر منذ عُدّ هذا الصنف: كان " + book.ToString("0.##", Inv) + " وصار " + stock.ToString("0.##", Inv) + ".\n\n" +
+                        "نعم: عددته من جديد الآن (المخزون بعد التثبيت: " + q.Value.ToString("0.##", Inv) + ").\n" +
+                        "لا: أصحّح رقم العدّ السابق فقط (المخزون بعد التثبيت: " + (q.Value + stock - book).ToString("0.##", Inv) + ").\n" +
+                        "إلغاء: بلا تغيير.",
+                        "عدّ جديد أم تصحيح؟", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1,
+                        MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
+                    if (ans == DialogResult.Cancel) { Status("لم يتغيّر عدّ " + name + ".", false); return; }
+                    recount = ans == DialogResult.Yes;
+                }
+                Stocktake.SetCounted(countId, pid, q, false, recount);
+                Status(q == null ? "أُلغي عدّ " + name + "." : "✓ " + name + ": المعدود " + q.Value.ToString("0.##", Inv) + (recount ? " (عدّ جديد)" : ""), false);
             }
             catch (Exception ex) { Status(ex.Message, true); }
-            BeginInvoke((Action)LoadLines);
         }
 
         void AddCategory()
