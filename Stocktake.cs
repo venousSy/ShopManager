@@ -292,6 +292,12 @@ namespace ShopManager
             if (open > 0) OpenCount(open, false); else ShowList();
         }
 
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (countId != 0 && !readOnlyView) txtFind.Focus();
+        }
+
         Button Btn(string text, Action act, Color? back = null)
         {
             var b = new Button { Text = text, AutoSize = true, Height = 40, Font = new Font("Segoe UI", 11, FontStyle.Bold), Margin = new Padding(4, 4, 4, 0) };
@@ -415,7 +421,8 @@ namespace ShopManager
             chkLeft.Visible = Convert.ToString(h["Status"]) == "open";
             LoadLines();
             Status(readOnlyView ? "عرض فقط." : "امسح الباركود أو اكتب الاسم ثم Enter. المسح المتكرر يزيد العدد. لتصحيح رقم: اكتب في عمود (المعدود).", false);
-            if (!readOnlyView) BeginInvoke((Action)(() => txtFind.Focus()));
+            // عند فتح الشاشة وفيها جرد مفتوح نُستدعى من المُنشئ قبل إنشاء النافذة: التركيز عندها في OnShown
+            if (!readOnlyView && IsHandleCreated) BeginInvoke((Action)(() => txtFind.Focus()));
         }
 
         void LoadLines()
