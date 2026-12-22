@@ -14,11 +14,16 @@ namespace ShopManager
         public const string Admin = "admin", Sell = "sell", Discount = "discount", EditInvoices = "edit_invoices",
             SaleReturns = "sale_returns", Payments = "payments", Purchases = "purchases", PurchaseReturns = "purchase_returns",
             Expenses = "expenses", Products = "products", Parties = "parties", Profits = "profits", Audit = "audit", Reports = "reports",
-            EditPayments = "edit_payments", Offers = "offers", Stocktake = "stocktake", Partners = "partners", Losses = "losses", Assets = "assets";
+            EditPayments = "edit_payments", Offers = "offers", Stocktake = "stocktake", Partners = "partners", Losses = "losses", Assets = "assets",
+            View = "view_only";     // للشريك: يرى ولا يعدّل. لا تجتمع مع صلاحية أخرى (انظر Session.ReadOnly)
+
+        /// <summary>ليست صلاحية تُعطى: لكل مستخدم عدا صاحب "مشاهدة فقط" (مثل إغلاق الوردية).</summary>
+        public const string Staff = "staff";
 
         public static readonly KeyValuePair<string, string>[] All =
         {
             new KeyValuePair<string, string>(Admin, "مدير (كل الصلاحيات + المستخدمون والإعدادات)"),
+            new KeyValuePair<string, string>(View, "مشاهدة فقط (للشريك): التقارير والشركاء والإقفال، بلا أي تعديل"),
             new KeyValuePair<string, string>(Sell, "فواتير البيع والطباعة"),
             new KeyValuePair<string, string>(Discount, "إعطاء خصم وتغيير سعر البيع بالفاتورة"),
             new KeyValuePair<string, string>(EditInvoices, "تعديل وإلغاء الفواتير المحفوظة والتراجع عنها"),
@@ -68,7 +73,19 @@ namespace ShopManager
         /// <summary>المدير يملك كل الصلاحيات دائماً.</summary>
         public static bool Can(string perm)
         {
-            return User != null && (User.IsAdmin || User.Perms.Contains(perm));
+            if (User == null) return false;
+            if (perm == Perm.Staff) return !ReadOnly;
+            if (ReadOnly) return perm == Perm.View || perm == Perm.Profits || perm == Perm.Reports;   // صلاحيات رؤية فقط
+            return User.IsAdmin || User.Perms.Contains(perm);
+        }
+
+        /// <summary>مستخدم "مشاهدة فقط": قاعدة البيانات نفسها ترفض كتابته (Db.Open)، حتى لو نُسي زر في شاشة ما.</summary>
+        public static bool ReadOnly { get { return User != null && !User.IsAdmin && User.Perms.Contains(Perm.View); } }
+
+        /// <summary>هل يفتح صفحة هذه الصلاحية؟ المشاهد يفتح الشركاء والإقفال والأصول للعرض (Can تبقى false فتُعطَّل أزرار التعديل). null = للجميع.</summary>
+        public static bool CanOpen(string perm)
+        {
+            return perm == null || Can(perm) || (ReadOnly && (perm == Perm.Partners || perm == Perm.Assets));
         }
 
         public static void SignIn(AppUser u)
@@ -147,7 +164,9 @@ namespace ShopManager
         /// <summary>إضافة (id=0) أو تعديل. pin فارغ عند التعديل = يبقى الرمز القديم.</summary>
         public static int Save(int id, string name, string pin, IEnumerable<string> perms)
         {
-            string p = string.Join(",", perms.Distinct());
+            var set = perms.Distinct().ToList();
+            if (set.Contains(Perm.View) && !set.Contains(Perm.Admin)) set = new List<string> { Perm.View };
+            string p = string.Join(",", set);
             if (id == 0)
             {
                 byte[] salt = RandomNumberGenerator.GetBytes(16);
@@ -345,15 +364,23 @@ namespace ShopManager
             tl.Controls.Add(c);
         }
 
-        /// <summary>تأشير "مدير" يؤشّر الكل؛ إلغاء أي صلاحية يلغي "مدير".</summary>
+        /// <summary>تأشير "مدير" يؤشّر الكل؛ إلغاء أي صلاحية يلغي "مدير". "مشاهدة فقط" وحدها: تأشيرها يلغي الباقي، وتأشير غيرها يلغيها.</summary>
         void OnItemCheck(object sender, ItemCheckEventArgs e)
         {
             if (syncing) return;
             syncing = true;
             try
             {
+                int view = Array.FindIndex(Perm.All, p => p.Key == Perm.View);
+                if (e.Index == view)
+                {
+                    if (e.NewValue == CheckState.Checked)
+                        for (int i = 0; i < chk.Items.Count; i++) if (i != view) chk.SetItemChecked(i, false);
+                    return;
+                }
+                if (e.NewValue == CheckState.Checked) chk.SetItemChecked(view, false);
                 if (e.Index == 0 && e.NewValue == CheckState.Checked)
-                    for (int i = 1; i < chk.Items.Count; i++) chk.SetItemChecked(i, true);
+                    for (int i = 1; i < chk.Items.Count; i++) { if (i != view) chk.SetItemChecked(i, true); }
                 else if (e.Index > 0 && e.NewValue == CheckState.Unchecked && chk.GetItemChecked(0))
                     chk.SetItemChecked(0, false);
             }

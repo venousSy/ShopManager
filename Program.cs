@@ -46,6 +46,11 @@ namespace ShopManager
         static void ReportError(Exception ex)
         {
             if (ex == null) return;
+            if (Session.ReadOnly && ex is System.Data.SQLite.SQLiteException sx && sx.ResultCode == System.Data.SQLite.SQLiteErrorCode.Auth)
+            {
+                UI.Warn(null, "حسابك للمشاهدة فقط، فلم يتغيّر شيء.");
+                return;
+            }
             string full = ex.ToString();
             try
             {

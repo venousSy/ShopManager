@@ -436,6 +436,7 @@ namespace ShopManager
             bar.Controls.Add(rbCover); bar.Controls.Add(rbCarry);
             btnCommit = LossUi.Btn(bar, "اعتماد الإقفال", Commit, Color.FromArgb(200, 230, 200));
             btnCommit.Enabled = canEdit;
+            foreach (Control x in bar.Controls) if (!(x is Label)) x.Enabled = canEdit;
 
             var barH = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(8, 4, 8, 4), BackColor = Color.FromArgb(240, 240, 240) };
             barH.Controls.Add(new Label { Text = "الإقفالات السابقة:", AutoSize = true, Font = new Font("Segoe UI", 11, FontStyle.Bold), Margin = new Padding(4, 10, 12, 0) });

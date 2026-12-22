@@ -140,7 +140,7 @@ namespace ShopManager
             }
             btnFill = Btn("تعبئة كلفة المبيعات القديمة", DoBackfill, Color.FromArgb(214, 238, 214));
             btnEstimate = Btn("تقدير كلفة البنود غير المسجّلة...", DoEstimate, Color.FromArgb(250, 236, 205));
-            bar.Controls.Add(UndoStack.MakeButton(DoUndo));
+            if (canEdit) bar.Controls.Add(UndoStack.MakeButton(DoUndo));
             bar.Controls.Add(chkAll);
             chkAll.CheckedChanged += (a, b) => Reload();
             btnFill.Enabled = btnEstimate.Enabled = canEdit;

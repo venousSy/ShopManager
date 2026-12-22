@@ -64,7 +64,7 @@ namespace ShopManager
             AddBtn(panel, "سجل التعديلات", Color.FromArgb(70, 70, 110), Perm.Audit, Keys.None, () => Open(new AuditLogForm()));
             bool sync = SyncConfig.Load().Enabled;
             if (sync) AddBtn(panel, "تقرير الاستلام", Color.FromArgb(30, 100, 90), null, Keys.None, () => Open(new HandoverReportForm()));
-            AddBtn(panel, sync ? "إغلاق الوردية وتسليم" : "إغلاق الوردية", Color.FromArgb(150, 30, 60), null, Keys.None, () =>
+            AddBtn(panel, sync ? "إغلاق الوردية وتسليم" : "إغلاق الوردية", Color.FromArgb(150, 30, 60), Perm.Staff, Keys.None, () =>
             {
                 // يُقرأ عند الضغط لا عند فتح البرنامج: قد يُختار مجلد المزامنة من الإعدادات أثناء التشغيل
                 if (Shift.Close(this) && SyncConfig.Load().Enabled) { closingAfterHandover = true; Close(); }
@@ -91,7 +91,7 @@ namespace ShopManager
                     HideToTray();
                     return;
                 }
-                if (closingAfterHandover || !SyncConfig.Load().Enabled || !SyncConfig.Load().Handover().LoadState().Holding) return;
+                if (closingAfterHandover || Session.ReadOnly || !SyncConfig.Load().Enabled || !SyncConfig.Load().Handover().LoadState().Holding) return;
                 var ans = MessageBox.Show(this, "لم تُسلّم الوردية بعد، فلن يستطيع الجهاز الآخر العمل حتى تسلّمها.\n\nنعم: إغلاق الوردية وتسليم الآن\nلا: إغلاق البرنامج دون تسليم (يتابع هذا الجهاز لاحقاً)",
                     "تسليم الوردية", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1,
                     MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
@@ -109,7 +109,7 @@ namespace ShopManager
                     if (e.Key != Keys.None && e.Key == b.KeyCode)
                     {
                         b.Handled = true;
-                        if (e.Perm == null || Session.Can(e.Perm)) Run(e.Act);
+                        if (Session.CanOpen(e.Perm)) Run(e.Act);
                         break;
                     }
             };
@@ -195,6 +195,7 @@ namespace ShopManager
         /// <summary>عند فتح البرنامج: ينبّه إلى الديون التي مضى عليها أكثر من N يوم بلا حركة ويجمّدها.</summary>
         void CheckStaleDebts()
         {
+            if (Session.ReadOnly) return;     // التجميد يكتب في الزبائن: يتم عند دخول أول موظف
             try
             {
                 DataTable t = Db.FreezeStaleDebts();
@@ -238,7 +239,7 @@ namespace ShopManager
         /// <summary>يُظهر فقط أزرار الصفحات المسموحة للمستخدم الحالي.</summary>
         void ApplyPermissions()
         {
-            foreach (var e in entries) e.Btn.Visible = e.Perm == null || Session.Can(e.Perm);
+            foreach (var e in entries) e.Btn.Visible = Session.CanOpen(e.Perm);
             FitButtons();
         }
 
@@ -249,7 +250,7 @@ namespace ShopManager
         void FitButtons()
         {
             if (WindowState == FormWindowState.Minimized) return;
-            var shown = entries.FindAll(e => e.Perm == null || Session.Can(e.Perm));
+            var shown = entries.FindAll(e => Session.CanOpen(e.Perm));
             int w = panel.ClientSize.Width - panel.Padding.Horizontal - 2, h = panel.ClientSize.Height - panel.Padding.Vertical - 2;
             if (shown.Count == 0 || w < 200 || h < 100) return;
             const int MaxW = 250, MaxH = 100;
@@ -337,7 +338,7 @@ namespace ShopManager
             int recDue = 0;
             try { if (Session.Can(Perm.Expenses)) recDue = Recurring.DueCount(); } catch { }
             string closeAlert = "";
-            try { if (Session.Can(Perm.Partners)) closeAlert = MonthClose.Alert(); } catch { }
+            try { if (Session.CanOpen(Perm.Partners)) closeAlert = MonthClose.Alert(); } catch { }
             lblToday.Text = (Session.User != null ? "المستخدم: " + Session.User.Name + "   |   " : "") +
                             (overLimit > 0 ? "⚠ ديون فوق الحد: " + overLimit + "   |   " : "") +
                             (expiring > 0 ? "⚠ صلاحية: " + expiring + " صنف   |   " : "") +

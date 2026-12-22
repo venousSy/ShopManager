@@ -17,7 +17,24 @@ namespace ShopManager
         {
             var c = new SQLiteConnection("Data Source=" + DbPath + ";Version=3;");
             c.Open();
+            if (Session.ReadOnly) c.Authorize += DenyWrites;
             return c;
+        }
+
+        /// <summary>
+        /// مستخدم "مشاهدة فقط": تُرفض كل كتابة عدا الإعدادات (سياق الجلسة، آخر إرسال يومي) وسجل التعديلات (دخول، خروج، طباعة).
+        /// قائمة مسموح لا قائمة ممنوع: أي جدول جديد مقفل تلقائياً.
+        /// </summary>
+        static void DenyWrites(object sender, AuthorizerEventArgs e)
+        {
+            switch (e.ActionCode)
+            {
+                case SQLiteAuthorizerActionCode.Insert:
+                case SQLiteAuthorizerActionCode.Update:
+                case SQLiteAuthorizerActionCode.Delete:
+                    if (e.Argument1 != "Settings" && e.Argument1 != "AuditLog") e.ReturnCode = SQLiteAuthorizerReturnCode.Deny;
+                    break;
+            }
         }
 
         public static SQLiteCommand Cmd(SQLiteConnection c, string sql, object[] p, SQLiteTransaction tx = null)
