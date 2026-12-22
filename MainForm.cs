@@ -32,7 +32,7 @@ namespace ShopManager
             lblToday.Font = new Font("Segoe UI", 13, FontStyle.Bold);
             lblToday.BackColor = Color.FromArgb(221, 235, 247);
 
-            panel = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(30), WrapContents = true };   // بلا AutoScroll: يُفسد مواضع النقر مع الاتجاه العربي
+            panel = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(8, 20, 8, 10), WrapContents = true };   // بلا AutoScroll: يُفسد مواضع النقر مع الاتجاه العربي
             // كل زر مربوط بصلاحية (null = متاح للجميع). الزر غير المسموح يُخفى ومفتاحه لا يعمل.
             AddBtn(panel, "فاتورة بيع  (F1)", Color.FromArgb(31, 78, 120), Perm.Sell, Keys.F1, OpenSale);
             AddBtn(panel, "فاتورة مشتريات  (F2)", Color.FromArgb(55, 86, 35), Perm.Purchases, Keys.F2, () => Open(new InvoiceForm(false)));
@@ -50,8 +50,8 @@ namespace ShopManager
             AddBtn(panel, "أصناف تنتظر الإدخال", Color.FromArgb(170, 100, 0), Perm.Products, Keys.None, () => Open(new PendingProductsForm()));
             AddBtn(panel, "الصلاحية", Color.FromArgb(190, 90, 20), null, Keys.None, () => Open(new ExpiryForm()));
             AddBtn(panel, "العروض", Color.FromArgb(46, 140, 70), Perm.Offers, Keys.None, () => Open(new OffersForm()));
-            AddBtn(panel, "الخسائر (تالف وديون معدومة)", Color.FromArgb(150, 50, 50), Perm.Losses, Keys.None, () => Open(new LossesForm()));
-            AddBtn(panel, "الأصول الثابتة (رفوف ومعدات)", Color.FromArgb(110, 80, 40), Perm.Assets, Keys.None, () => Open(new AssetsForm()));
+            AddBtn(panel, "الخسائر", Color.FromArgb(150, 50, 50), Perm.Losses, Keys.None, () => Open(new LossesForm()));
+            AddBtn(panel, "الأصول الثابتة", Color.FromArgb(110, 80, 40), Perm.Assets, Keys.None, () => Open(new AssetsForm()));
             AddBtn(panel, "الشركاء", Color.FromArgb(30, 90, 70), Perm.Partners, Keys.None, () => Open(new PartnersForm()));
             AddBtn(panel, "الإقفال الشهري", Color.FromArgb(20, 100, 90), Perm.Partners, Keys.None, () => Open(new ClosingForm()));
             AddBtn(panel, "الجرد", Color.FromArgb(90, 110, 40), Perm.Stocktake, Keys.None, () => Open(new StocktakeForm()));
@@ -79,6 +79,7 @@ namespace ShopManager
             btnSwitch.Click += (a, e) => SwitchUser();
             lblTitle.Controls.Add(btnSwitch);
             ApplyPermissions();
+            panel.SizeChanged += (a, b) => FitButtons();
             // عند إغلاق البرنامج والجهاز ما زال مستلماً: تذكير بالتسليم كي لا ينتظر الجهاز الآخر
             FormClosing += (a, e) =>
             {
@@ -238,6 +239,46 @@ namespace ShopManager
         void ApplyPermissions()
         {
             foreach (var e in entries) e.Btn.Visible = e.Perm == null || Session.Can(e.Perm);
+            FitButtons();
+        }
+
+        /// <summary>
+        /// يختار عدد الأعمدة ومقاس الأزرار والخط لتظهر كل الأزرار المسموحة دون تمرير، مهما زاد عددها أو صغرت الشاشة.
+        /// المقاس الأكبر 250×100 (الشكل المعتاد)، ويصغر فقط عند الحاجة.
+        /// </summary>
+        void FitButtons()
+        {
+            if (WindowState == FormWindowState.Minimized) return;
+            var shown = entries.FindAll(e => e.Perm == null || Session.Can(e.Perm));
+            int w = panel.ClientSize.Width - panel.Padding.Horizontal - 2, h = panel.ClientSize.Height - panel.Padding.Vertical - 2;
+            if (shown.Count == 0 || w < 200 || h < 100) return;
+            const int MaxW = 250, MaxH = 100;
+            double best = 0; int bw = 0, bh = 0, gap = 0;
+            foreach (int m in new[] { 12, 8, 5, 3 })
+                for (int cols = 1; cols <= shown.Count; cols++)
+                {
+                    int rows = (shown.Count + cols - 1) / cols;
+                    int cw = Math.Min(MaxW, w / cols - 2 * m), ch = Math.Min(MaxH, h / rows - 2 * m);
+                    if (cw < 60 || ch < 24) continue;
+                    double score = Math.Min(cw / (double)MaxW, ch / (double)MaxH);
+                    if (score > best + 0.03) { best = score; bw = cw; bh = ch; gap = m; }
+                }
+            if (bw == 0) return;
+            float size = 15f;
+            for (; size > 8f; size -= 0.5f)
+                using (var f = new Font("Segoe UI", size, FontStyle.Bold))
+                    if (shown.TrueForAll(e => TextFits(e.Btn.Text, f, bw - 14, bh - 10))) break;
+            var font = new Font("Segoe UI", size, FontStyle.Bold);
+            panel.SuspendLayout();
+            foreach (var e in entries) { e.Btn.Margin = new Padding(gap); e.Btn.Size = new Size(bw, bh); e.Btn.Font = font; }
+            panel.ResumeLayout(true);
+        }
+
+        /// <summary>النص يدخل في الزر: لا كلمة أعرض منه (كي لا تنقسم)، والأسطر لا تتجاوز ارتفاعه.</summary>
+        static bool TextFits(string text, Font f, int w, int h)
+        {
+            foreach (string word in text.Split(' ')) if (TextRenderer.MeasureText(word, f).Width > w) return false;
+            return TextRenderer.MeasureText(text, f, new Size(w, 0), TextFormatFlags.WordBreak).Height <= h;
         }
 
         /// <summary>يغلق كل الصفحات المفتوحة ويعرض شاشة الدخول لمستخدم آخر.</summary>
