@@ -32,7 +32,7 @@ namespace ShopManager
             lblToday.Font = new Font("Segoe UI", 13, FontStyle.Bold);
             lblToday.BackColor = Color.FromArgb(221, 235, 247);
 
-            panel = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(8, 20, 8, 10), WrapContents = true };   // بلا AutoScroll: يُفسد مواضع النقر مع الاتجاه العربي
+            panel = new FlowLayoutPanel { Padding = new Padding(8, 20, 8, 10), WrapContents = true };   // بلا AutoScroll: يُفسد مواضع النقر مع الاتجاه العربي، فالتمرير يدوي (LayoutButtons)
             // كل زر مربوط بصلاحية (null = متاح للجميع). الزر غير المسموح يُخفى ومفتاحه لا يعمل.
             AddBtn(panel, "فاتورة بيع  (F1)", Color.FromArgb(31, 78, 120), Perm.Sell, Keys.F1, OpenSale);
             AddBtn(panel, "فاتورة مشتريات  (F2)", Color.FromArgb(55, 86, 35), Perm.Purchases, Keys.F2, () => Open(new InvoiceForm(false)));
@@ -79,7 +79,10 @@ namespace ShopManager
             btnSwitch.Click += (a, e) => SwitchUser();
             lblTitle.Controls.Add(btnSwitch);
             ApplyPermissions();
-            panel.SizeChanged += (a, b) => FitButtons();
+            host.Controls.Add(bar);
+            host.Controls.Add(panel);
+            host.SizeChanged += (a, b) => LayoutButtons();
+            bar.ValueChanged += (a, b) => panel.Top = -bar.Value;
             // عند إغلاق البرنامج والجهاز ما زال مستلماً: تذكير بالتسليم كي لا ينتظر الجهاز الآخر
             FormClosing += (a, e) =>
             {
@@ -99,12 +102,13 @@ namespace ShopManager
                 if (ans == DialogResult.Yes && !Shift.Close(this)) e.Cancel = true;
             };
 
-            Controls.Add(panel);
+            Controls.Add(host);
             Controls.Add(lblToday);
             Controls.Add(lblTitle);
 
             KeyDown += (a, b) =>
             {
+                if (ScrollKey(b.KeyData)) { b.Handled = true; return; }
                 foreach (var e in entries)
                     if (e.Key != Keys.None && e.Key == b.KeyCode)
                     {
@@ -222,16 +226,20 @@ namespace ShopManager
         sealed class Entry { public Button Btn; public string Perm; public Keys Key; public Action Act; }
         readonly System.Collections.Generic.List<Entry> entries = new System.Collections.Generic.List<Entry>();
         readonly FlowLayoutPanel panel;
+        readonly Panel host = new Panel { Dock = DockStyle.Fill };
+        readonly VScrollBar bar = new VScrollBar { Visible = false };
+        const int BtnW = 250, BtnH = 100, BtnGap = 12;
 
         void AddBtn(FlowLayoutPanel p, string text, Color color, string perm, Keys key, Action act)
         {
             var b = new Button
             {
-                Text = text, Width = 250, Height = 100, Margin = new Padding(12),
+                Text = text, Width = BtnW, Height = BtnH, Margin = new Padding(BtnGap),
                 Font = new Font("Segoe UI", 15, FontStyle.Bold),
                 BackColor = color, ForeColor = Color.White, FlatStyle = FlatStyle.Flat
             };
             b.Click += (a, e) => Run(act);
+            b.Enter += (a, e) => { if (MouseButtons == MouseButtons.None) ScrollIntoView(b); };   // تنقّل بلوحة المفاتيح فقط: لو تحرّك الزر أثناء النقر لضاعت الكبسة
             p.Controls.Add(b);
             entries.Add(new Entry { Btn = b, Perm = perm, Key = key, Act = act });
         }
@@ -240,46 +248,70 @@ namespace ShopManager
         void ApplyPermissions()
         {
             foreach (var e in entries) e.Btn.Visible = Session.CanOpen(e.Perm);
-            FitButtons();
+            LayoutButtons();
+            ScrollTo(0);
         }
 
         /// <summary>
-        /// يختار عدد الأعمدة ومقاس الأزرار والخط لتظهر كل الأزرار المسموحة دون تمرير، مهما زاد عددها أو صغرت الشاشة.
-        /// المقاس الأكبر 250×100 (الشكل المعتاد)، ويصغر فقط عند الحاجة.
+        /// مقاس الأزرار والخط ثابت مهما كان حجم النافذة: يتغيّر عدد الأعمدة فقط،
+        /// وإن لم تكفِ النافذة لكل الأزرار يظهر شريط تمرير (وتعمل عجلة الماوس).
         /// </summary>
-        void FitButtons()
+        void LayoutButtons()
         {
-            if (WindowState == FormWindowState.Minimized) return;
-            var shown = entries.FindAll(e => Session.CanOpen(e.Perm));
-            int w = panel.ClientSize.Width - panel.Padding.Horizontal - 2, h = panel.ClientSize.Height - panel.Padding.Vertical - 2;
-            if (shown.Count == 0 || w < 200 || h < 100) return;
-            const int MaxW = 250, MaxH = 100;
-            double best = 0; int bw = 0, bh = 0, gap = 0;
-            foreach (int m in new[] { 12, 8, 5, 3 })
-                for (int cols = 1; cols <= shown.Count; cols++)
-                {
-                    int rows = (shown.Count + cols - 1) / cols;
-                    int cw = Math.Min(MaxW, w / cols - 2 * m), ch = Math.Min(MaxH, h / rows - 2 * m);
-                    if (cw < 60 || ch < 24) continue;
-                    double score = Math.Min(cw / (double)MaxW, ch / (double)MaxH);
-                    if (score > best + 0.03) { best = score; bw = cw; bh = ch; gap = m; }
-                }
-            if (bw == 0) return;
-            float size = 15f;
-            for (; size > 8f; size -= 0.5f)
-                using (var f = new Font("Segoe UI", size, FontStyle.Bold))
-                    if (shown.TrueForAll(e => TextFits(e.Btn.Text, f, bw - 14, bh - 10))) break;
-            var font = new Font("Segoe UI", size, FontStyle.Bold);
-            panel.SuspendLayout();
-            foreach (var e in entries) { e.Btn.Margin = new Padding(gap); e.Btn.Size = new Size(bw, bh); e.Btn.Font = font; }
-            panel.ResumeLayout(true);
+            int w = host.ClientSize.Width, h = host.ClientSize.Height;
+            if (WindowState == FormWindowState.Minimized || w <= 0 || h <= 0) return;
+            int count = entries.FindAll(e => Session.CanOpen(e.Perm)).Count;
+            int need = ContentHeight(count, w), barW = 0;
+            bool scroll = need > h;
+            if (scroll)
+            {
+                barW = SystemInformation.VerticalScrollBarWidth;
+                need = ContentHeight(count, w - barW);
+                bar.SetBounds(0, 0, barW, h);      // على اليسار كالمعتاد في الواجهات العربية
+                bar.Maximum = need - 1;
+                bar.LargeChange = h;
+                bar.SmallChange = (BtnH + 2 * BtnGap) / 2;
+            }
+            bar.Visible = scroll;
+            bar.Value = scroll ? Math.Min(bar.Value, need - h) : 0;
+            panel.SetBounds(barW, -bar.Value, w - barW, Math.Max(need, h));
         }
 
-        /// <summary>النص يدخل في الزر: لا كلمة أعرض منه (كي لا تنقسم)، والأسطر لا تتجاوز ارتفاعه.</summary>
-        static bool TextFits(string text, Font f, int w, int h)
+        /// <summary>الارتفاع اللازم لعرض الأزرار كلها في هذا العرض.</summary>
+        int ContentHeight(int count, int width)
         {
-            foreach (string word in text.Split(' ')) if (TextRenderer.MeasureText(word, f).Width > w) return false;
-            return TextRenderer.MeasureText(text, f, new Size(w, 0), TextFormatFlags.WordBreak).Height <= h;
+            int cols = Math.Max(1, (width - panel.Padding.Horizontal) / (BtnW + 2 * BtnGap));
+            return (count + cols - 1) / cols * (BtnH + 2 * BtnGap) + panel.Padding.Vertical;
+        }
+
+        void ScrollTo(int y)
+        {
+            if (bar.Visible) bar.Value = Math.Max(0, Math.Min(y, bar.Maximum + 1 - bar.LargeChange));
+        }
+
+        void ScrollIntoView(Control c)
+        {
+            if (c.Top - BtnGap < bar.Value) ScrollTo(c.Top - BtnGap - panel.Padding.Top);
+            else if (c.Bottom + BtnGap > bar.Value + host.ClientSize.Height) ScrollTo(c.Bottom + BtnGap - host.ClientSize.Height);
+        }
+
+        bool ScrollKey(Keys k)
+        {
+            if (!bar.Visible) return false;
+            int page = Math.Max(BtnH, host.ClientSize.Height - BtnH);
+            if (k == Keys.PageDown) ScrollTo(bar.Value + page);
+            else if (k == Keys.PageUp) ScrollTo(bar.Value - page);
+            else if (k == Keys.Home) ScrollTo(0);
+            else if (k == Keys.End) ScrollTo(bar.Maximum);
+            else return false;
+            return true;
+        }
+
+        /// <summary>عجلة الماوس فوق أي مكان من الشاشة الرئيسية (الأزرار تمرّرها إلى النافذة).</summary>
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            ScrollTo(bar.Value - e.Delta * (BtnH + 2 * BtnGap) / 120);
         }
 
         /// <summary>يغلق كل الصفحات المفتوحة ويعرض شاشة الدخول لمستخدم آخر.</summary>
