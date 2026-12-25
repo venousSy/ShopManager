@@ -71,6 +71,9 @@ namespace ShopManager
             { "StockLosses", "{R}.Name" },
             { "FixedAssets", "{R}.Name" },
             { "Closings", "'إقفال ' || {R}.Label" },
+            { "ValueGroups", "{R}.Name" },
+            { "ValueGroupItems", "(SELECT Name FROM Products WHERE Id={R}.ProductId)" },
+            { "ValueCounts", "(SELECT Name FROM ValueGroups WHERE Id={R}.ValueGroupId)" },
         };
 
         /// <summary>جداول يُضاف لها عمود "أضافه" (UserId). الفواتير والدفعات والمصاريف والورديات أُضيف لها سابقاً في Db.Init.</summary>

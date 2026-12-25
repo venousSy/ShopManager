@@ -124,6 +124,17 @@ namespace ShopManager
         {
             // UPSERT لا INSERT OR REPLACE: يصل التعديل كـ UPDATE فيرى سجل التعديلات القيمة القديمة
             Exec("INSERT INTO Settings(K,V) VALUES(@p0,@p1) ON CONFLICT(K) DO UPDATE SET V=excluded.V", key, val);
+            if (key == "rate") NoteRate();
+        }
+
+        /// <summary>
+        /// يسجّل سعر الصرف الحالي في تاريخه إن تغيّر (يُستدعى أيضاً عند فتح البرنامج، فيلتقط تغييراً جاء من طريق آخر).
+        /// ليس مشغّلاً (trigger) على الإعدادات: كان سيحتاج استثناءً من قفل مستخدم "مشاهدة فقط".
+        /// </summary>
+        static void NoteRate()
+        {
+            Exec("INSERT INTO RateHistory(At,Rate) SELECT @p0,@p1 WHERE IFNULL((SELECT Rate FROM RateHistory ORDER BY At DESC, Id DESC LIMIT 1),0)<>@p1",
+                 Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), Rate);
         }
 
         /// <summary>سعر صرف الدولار بالليرة.</summary>
@@ -786,6 +797,19 @@ namespace ShopManager
                  "Note TEXT, UserId INTEGER, CreatedAt TEXT, Void INTEGER DEFAULT 0, VoidReason TEXT)");
             // ربح المبيعات بالليرة لفترة الإقفال (للشرح بجانب الربح بالدولار): محفوظ وقت الاعتماد، NULL في إقفال أقدم من هذه الميزة
             foreach (var col in new[] { "PnlSales", "PnlCogs", "PnlExpenses", "PnlDamages", "PnlBadDebts", "PnlAssetLoss", "PnlCountDiff" }) AddCol("Closings", col, "REAL");
+
+            // بضاعة بالقيمة (ValueGoods.cs): أصناف تُباع بالمبلغ (موالح، عرق بلدي، نبيذ) تُكتب قيمتها بسعر الشراء بدل عدّها.
+            // ValueCounts لا تُحذف؛ تُلغى فقط (Void). Expected = المتوقع حسابياً لحظة الكتابة، DiffSyp = الفرق عنه (يدخل في ربح الفترة، 0 لقيمة البداية).
+            Exec("CREATE TABLE IF NOT EXISTS ValueGroups(Id INTEGER PRIMARY KEY AUTOINCREMENT, Name TEXT NOT NULL, Currency TEXT NOT NULL DEFAULT 'SYP', " +
+                 "Active INTEGER NOT NULL DEFAULT 1, CreatedAt TEXT, UserId INTEGER)");
+            Exec("CREATE TABLE IF NOT EXISTS ValueGroupItems(Id INTEGER PRIMARY KEY AUTOINCREMENT, ValueGroupId INTEGER NOT NULL, ProductId INTEGER NOT NULL UNIQUE)");
+            Exec("CREATE TABLE IF NOT EXISTS ValueCounts(Id INTEGER PRIMARY KEY AUTOINCREMENT, ValueGroupId INTEGER NOT NULL, Kind TEXT NOT NULL, At TEXT NOT NULL, Value REAL NOT NULL, " +
+                 "Expected REAL, Rate REAL NOT NULL, DiffSyp REAL NOT NULL DEFAULT 0, Note TEXT, UserId INTEGER, Void INTEGER NOT NULL DEFAULT 0, VoidReason TEXT, VoidAt TEXT, VoidBy INTEGER)");
+            Exec("CREATE INDEX IF NOT EXISTS ix_valuecounts_group ON ValueCounts(ValueGroupId, At)");
+            // تاريخ سعر الصرف: مبيعات الليرة لبند بالدولار تُحوَّل بسعر يومها
+            Exec("CREATE TABLE IF NOT EXISTS RateHistory(Id INTEGER PRIMARY KEY AUTOINCREMENT, At TEXT NOT NULL, Rate REAL NOT NULL)");
+            Exec("CREATE INDEX IF NOT EXISTS ix_ratehistory_at ON RateHistory(At)");
+            NoteRate();
 
             // اختصارات فاتورة البيع (رصيد، بذر، عرق بلدي بأحجامه): أول تشغيل فقط
             QuickKeys.Seed();

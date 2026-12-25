@@ -413,6 +413,7 @@ namespace ShopManager
                 bar.Controls.Add(txtQty);
                 Btn("إضافة (Enter)", Find, Color.FromArgb(214, 238, 214));
                 Btn("إضافة قسم...", AddCategory);
+                Btn("بضاعة بالقيمة (موالح...)", () => UI.ShowPage(new ValueGoodsForm(), () => { if (countId == id && !IsDisposed) LoadLines(); }), Color.FromArgb(250, 236, 205));
                 Btn("تثبيت الجرد", ConfirmCount, Color.FromArgb(200, 230, 200));
                 Btn("إلغاء الجرد", CancelCount, Color.FromArgb(245, 215, 215));
             }
@@ -473,6 +474,12 @@ namespace ShopManager
                     "WHERE l.CountId=@p0 AND l.Counted IS NOT NULL)", countId, Db.Rate));
                 s += "\nالنقص حتى الآن (بسعر الشراء): " + M(sh) + "   |   الأصناف بلا سعر شراء لا تظهر لها قيمة.";
             }
+            var vg = done ? new System.Collections.Generic.List<ValueGoods.State>() : ValueGoods.All();
+            if (vg.Count > 0)
+            {
+                string miss = ValueGoods.NotValuedSince(Convert.ToString(h["StartedAt"]));
+                s = s.Insert(s.IndexOf('\n') < 0 ? s.Length : s.IndexOf('\n'), "   |   بضاعة بالقيمة: " + (miss == "" ? "كُتبت كلها ✓" : "بقي " + miss));
+            }
             lblInfo.Text = s;
         }
 
@@ -523,8 +530,25 @@ namespace ShopManager
             txtFind.Clear(); txtQty.Text = "1"; txtFind.Focus();
         }
 
+        /// <summary>صنف يُباع بالمبلغ (موالح...): لا عدد له، فتُكتب قيمته بسعر الشراء.</summary>
+        void CountByValue(int pid)
+        {
+            string name = Convert.ToString(Db.Scalar("SELECT Name FROM Products WHERE Id=@p0", pid));
+            int g = ValueGoods.GroupOf(pid);
+            if (g == 0)
+            {
+                if (!UI.Confirm(this, "«" + name + "» يُباع بالمبلغ لا بالعدد، فيُجرد بقيمته بسعر الشراء.\n\nإنشاء بند له الآن؟")) return;
+                g = ValueGroupDialog.Ask(this, 0, pid);
+                if (g == 0) return;
+            }
+            string r = ValueEntryDialog.Ask(this, g);
+            LoadLines();
+            Status(r ?? "لم تُكتب قيمة " + name + ".", r == null);
+        }
+
         void Count(int pid, double qty, string note)
         {
+            if (Db.D(Db.Scalar("SELECT IFNULL(OpenPrice,0) FROM Products WHERE Id=@p0", pid)) == 1) { CountByValue(pid); return; }
             try
             {
                 double? n = Stocktake.SetCounted(countId, pid, qty, true);
@@ -627,7 +651,8 @@ namespace ShopManager
                     zero = ans == DialogResult.Yes;
                 }
             }
-            if (!UI.Confirm(this, "تثبيت " + Stocktake.KindName(kind) + " رقم " + countId + "؟\n\nمخزون كل صنف معدود يصبح: المعدود − ما بيع منه بعد عدّه.\n" +
+            string noValue = kind == Stocktake.Partial ? "" : ValueGoods.NotValuedSince(Convert.ToString(h["StartedAt"]));
+            if (!UI.Confirm(this, (noValue != "" ? "⚠ بضاعة بالقيمة لم تُكتب قيمتها في هذا الجرد: " + noValue + ".\n\n" : "") + "تثبيت " + Stocktake.KindName(kind) + " رقم " + countId + "؟\n\nمخزون كل صنف معدود يصبح: المعدود − ما بيع منه بعد عدّه.\n" +
                                   (kind == Stocktake.Opening ? "جرد افتتاحي: فروقه لا تدخل في الأرباح." : "قيمة النقص والزيادة تظهر في تقرير الأرباح لهذا الشهر.") +
                                   "\nيمكن التراجع عن آخر تثبيت من قائمة الجرودات.")) return;
             try

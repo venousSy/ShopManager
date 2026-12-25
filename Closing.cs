@@ -134,6 +134,7 @@ namespace ShopManager
                 BadDebts = Q("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE WriteOff=1 AND " + W("Date")),
                 AssetLoss = Q("SELECT IFNULL(SUM(AmountUsd*IFNULL(DisposeRate,Rate) - IFNULL(DisposeSyp,0)),0) FROM FixedAssets WHERE DisposedAt IS NOT NULL AND " + W("DisposedAt")),
                 CountDiff = Q("SELECT IFNULL(SUM(IFNULL(Surplus,0)-IFNULL(Shortage,0)),0) FROM StockCounts WHERE Status='done' AND Kind<>'opening' AND " + W("ClosedAt"))
+                          + ValueGoods.DiffBetween(from, to)     // البضاعة بالقيمة: الباقي الفعلي مقابل المتوقع
             };
         }
 
@@ -493,6 +494,9 @@ namespace ShopManager
             void H(string x) { t.Rows.Add(x, ""); }
             H("الفترة: من " + c.FromAt.Substring(0, 16) + " (" + (Convert.ToString(c.Prev["Kind"]) == Capital.Takeover ? "لقطة الاستلام" : "الإقفال السابق") + ") إلى الآن");
             t.Rows.Add("البضاعة بسعر الشراء" + (c.F.NegativeItems > 0 ? "   ⚠ " + c.F.NegativeItems + " صنف مخزونه سالب لا يُحسب" : ""), S(c.F.StockValue));
+            if (c.F.ByValueText != "") t.Rows.Add("   منها بضاعة بالقيمة: " + c.F.ByValueText, S(c.F.ByValue));
+            string stale = ValueGoods.NotValuedSince(Clock.Today.ToString("yyyy-MM-dd", Inv));
+            if (stale != "") t.Rows.Add("   ⚠ لم تُكتب اليوم قيمة الباقي من", stale + " (ربحها هنا تقدير: اكتبها من شاشة بضاعة بالقيمة قبل الإقفال)");
             if (c.F.Uncounted > 0) t.Rows.Add("بضاعة غير مجرودة (تقدير الاستلام)", S(c.F.Uncounted));
             if (c.F.Assets > 0) t.Rows.Add("الأصول الثابتة", S(c.F.Assets));
             t.Rows.Add("النقد المحسوب", S(c.CashComputed));
@@ -570,7 +574,9 @@ namespace ShopManager
             var c = calc;
             bool loss = c.Distributable < 0;
             string action = loss ? (rbCover.Checked ? MonthClose.Cover : MonthClose.Carry) : MonthClose.NoLoss;
-            string msg = "اعتماد إقفال " + txtLabel.Text.Trim() + "؟\n\n" +
+            string stale = ValueGoods.NotValuedSince(Clock.Today.ToString("yyyy-MM-dd", Inv));
+            string msg = (stale != "" ? "⚠ لم تُكتب اليوم قيمة الباقي من: " + stale + ". ربحها في هذا الإقفال تقدير.\n\n" : "") +
+                         "اعتماد إقفال " + txtLabel.Text.Trim() + "؟\n\n" +
                          "ربح الشهر: " + c.Profit.ToString("#,0.##", Inv) + " $\n" +
                          (loss ? "الخسارة: " + (-c.Distributable).ToString("#,0.##", Inv) + " $ — " + (action == MonthClose.Cover ? "تُغطّى الآن من أرصدة الشركاء" : "تُرحَّل للشهر القادم")
                                : "الموزّع: " + c.Distributable.ToString("#,0.##", Inv) + " $ بنسب الشركاء") +

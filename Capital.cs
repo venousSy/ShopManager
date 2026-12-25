@@ -13,7 +13,10 @@ namespace ShopManager
     public sealed class CapitalFigures
     {
         public double Rate;
-        public double StockValue;       // المخزون الموجب × سعر الشراء الآن
+        public double StockValue;       // المخزون الموجب × سعر الشراء الآن + البضاعة بالقيمة
+        public double ByValue;          // منها بضاعة بالقيمة (ValueGoods.cs): موالح وما شابه، قيمتها مكتوبة لا معدودة
+        public string ByValueText = ""; // "موالح 3,750 $، نبيذ 2,000 ل.س"
+        public string ByValueMissing = ""; // بنود لم تُكتب قيمتها قط (قيمتها هنا 0)
         public long StockItems;         // أصناف مخزونها موجب
         public long NoCostInStock;      // أصناف في المخزون بلا سعر شراء (قيمتها 0 هنا)
         public long NegativeItems;      // أصناف مخزونها سالب (لا تُحسب)
@@ -43,9 +46,18 @@ namespace ShopManager
         {
             DataRow snap = ActiveTakeover();
             var f = new CapitalFigures { Rate = Db.Rate };
-            f.StockValue = Db.D(Db.Scalar("SELECT IFNULL(SUM(Stock*CostPrice*CASE WHEN CostCurrency='USD' THEN @p0 ELSE 1 END),0) FROM Products WHERE Stock>0", f.Rate));
-            f.StockItems = Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM Products WHERE Stock>0"));
-            f.NoCostInStock = Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM Products WHERE Stock>0 AND IFNULL(CostPrice,0)=0"));
+            f.StockValue = Db.D(Db.Scalar("SELECT IFNULL(SUM(Stock*CostPrice*CASE WHEN CostCurrency='USD' THEN @p0 ELSE 1 END),0) FROM Products WHERE Stock>0 AND " + ValueGoods.NotInGroup, f.Rate));
+            f.StockItems = Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM Products WHERE Stock>0 AND " + ValueGoods.NotInGroup));
+            f.NoCostInStock = Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM Products WHERE Stock>0 AND IFNULL(CostPrice,0)=0 AND " + ValueGoods.NotInGroup));
+            var byValue = new System.Collections.Generic.List<string>();
+            foreach (var g in ValueGoods.All())
+            {
+                if (!g.HasValue) { f.ByValueMissing += (f.ByValueMissing == "" ? "" : "، ") + g.Name; continue; }
+                f.ByValue += g.ValueSyp;
+                byValue.Add(g.Name + " " + ValueGoods.M(g.Value, g.Cur));
+            }
+            f.ByValueText = string.Join("، ", byValue);
+            f.StockValue += f.ByValue;
             f.NegativeItems = Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM Products WHERE Stock<0 AND IFNULL(OpenPrice,0)=0"));
             f.Assets = Money.R(ShopManager.Assets.ValueUsd() * f.Rate);
             f.AssetCount = ShopManager.Assets.Count();
@@ -285,6 +297,8 @@ namespace ShopManager
                 H("قبل الاعتماد: راجع الأرقام، واكتب النقد الموجود فعلاً في الصندوق");
                 t.Rows.Add("آخر جرد افتتاحي أو كامل", cnt > 0 ? "رقم " + cnt + "، " + cntAt.Substring(0, Math.Min(16, cntAt.Length)) : "⚠ لا يوجد: اعمل جرداً افتتاحياً أولاً (أو اكتب تقديراً للبضاعة غير المجرودة)", "");
                 t.Rows.Add("البضاعة بسعر الشراء (" + f.StockItems + " صنف)", M(f.StockValue), "");
+                if (f.ByValueText != "") t.Rows.Add("   منها بضاعة بالقيمة: " + f.ByValueText, M(f.ByValue), "");
+                if (f.ByValueMissing != "") t.Rows.Add("   ⚠ بضاعة بالقيمة لم تُكتب قيمتها (قيمتها 0 هنا)", f.ByValueMissing, "");
                 if (f.NoCostInStock > 0) t.Rows.Add("   ⚠ أصناف في المخزون بلا سعر شراء (قيمتها 0 هنا)", f.NoCostInStock.ToString(), "");
                 if (f.NegativeItems > 0) t.Rows.Add("   ⚠ أصناف مخزونها سالب (لا تُحسب)", f.NegativeItems.ToString(), "");
                 t.Rows.Add("بضاعة غير مجرودة (تقدير متفق عليه)", M(unc), "");
@@ -335,7 +349,7 @@ namespace ShopManager
                 !UI.Confirm(this, "لم يُعمل جرد افتتاحي أو كامل، ولم يُكتب تقدير للبضاعة غير المجرودة.\nقيمة البضاعة من المخزون الحالي في البرنامج (وفيه أصناف سالبة).\nالاعتماد على أي حال؟")) return;
             var f = Capital.Now();
             double cap = f.StockValue + unc + f.Assets + cashSyp + cashUsd * f.Rate + f.CustDebt - f.SupDebt;
-            if (!UI.Confirm(this, "اعتماد لقطة الاستلام؟\n\nرأس المال عند الاستلام: " + M(cap) + " (" + U(cap / f.Rate) + ")\n\n" +
+            if (!UI.Confirm(this, (f.ByValueMissing != "" ? "⚠ لم تُكتب قيمة: " + f.ByValueMissing + " (من شاشة بضاعة بالقيمة)، فلن تدخل في رأس المال.\n\n" : "") + "اعتماد لقطة الاستلام؟\n\nرأس المال عند الاستلام: " + M(cap) + " (" + U(cap / f.Rate) + ")\n\n" +
                                   "هي نقطة الصفر للشراكة، ولا تُعدَّل بعد الاعتماد (يمكن إلغاؤها فقط مع ذكر السبب).")) return;
             try
             {

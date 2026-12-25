@@ -69,7 +69,9 @@ namespace ShopManager
             Losses.PeriodTotals(d1, d2, out double damages, out double badDebts, out double gifts);
             // الأصول الثابتة: شراؤها ليس مصروفاً (سطر للعرض)؛ خسارة بيعها أو شطبها تُخصم في شهر البيع
             double assetLoss = Assets.PeriodDisposalLoss(d1, d2), assetBought = Assets.PeriodBought(d1, d2);
-            double netProfit = gross - expenses - countShort + countSurplus - damages - badDebts - assetLoss;
+            // البضاعة بالقيمة (موالح...): الباقي الذي كتبه المستخدم مقابل المتوقع من نسبة الربح المقدّرة
+            double valueDiff = ValueGoods.PeriodDiff(d1, d2);
+            double netProfit = gross - expenses - countShort + countSurplus + valueDiff - damages - badDebts - assetLoss;
 
             // ---- رأس المال (حتى الآن): الحساب في Capital.cs ----
             var cf = Capital.Now();
@@ -102,6 +104,7 @@ namespace ShopManager
             if (Math.Abs(assetLoss) >= 0.5) t.Rows.Add(assetLoss > 0 ? "خسارة بيع أو شطب أصول ثابتة" : "ربح بيع أصول ثابتة (يُضاف)", Fmt(Math.Abs(assetLoss)) + " ل.س");
             if (countShort != 0) t.Rows.Add("نقص الجرد (بسعر الشراء)", Fmt(countShort) + " ل.س");
             if (countSurplus != 0) t.Rows.Add("زيادة الجرد (بسعر الشراء)", Fmt(countSurplus) + " ل.س");
+            if (Math.Abs(valueDiff) >= 0.5) t.Rows.Add(valueDiff > 0 ? "بضاعة بالقيمة: الباقي أكثر من المتوقع (يُضاف)" : "بضاعة بالقيمة: الباقي أقل من المتوقع (يُخصم)", Fmt(Math.Abs(valueDiff)) + " ل.س");
             if (countNegFix != 0) t.Rows.Add("تصحيح أرصدة سالبة بالجرد (مشتريات لم تُسجَّل، لا يدخل في الربح)", Fmt(countNegFix) + " ل.س");
             t.Rows.Add("صافي الربح", Fmt(netProfit) + " ل.س");
             if (assetBought > 0) t.Rows.Add("شراء أصول ثابتة في الفترة (رفوف ومعدات: تُضاف لرأس المال، لا تُخصم من الربح)", Fmt(assetBought) + " ل.س");
@@ -128,6 +131,8 @@ namespace ShopManager
 
             t.Rows.Add("رأس المال (حتى الآن)", "");
             t.Rows.Add("قيمة المخزون الحالي بسعر الشراء (" + cf.StockItems + " صنف)", Fmt(cf.StockValue) + " ل.س");
+            if (cf.ByValueText != "") t.Rows.Add("   منها بضاعة بالقيمة: " + cf.ByValueText, Fmt(cf.ByValue) + " ل.س");
+            if (cf.ByValueMissing != "") t.Rows.Add("   ⚠ بضاعة بالقيمة لم تُكتب قيمتها (قيمتها 0)", cf.ByValueMissing);
             if (cf.NegativeItems > 0) t.Rows.Add("   ⚠ أصناف مخزونها سالب (لا تُحسب، صحّحها بالجرد)", cf.NegativeItems.ToString());
             if (cf.NoCostInStock > 0) t.Rows.Add("   ⚠ أصناف في المخزون بلا سعر شراء (قيمتها 0)", cf.NoCostInStock.ToString());
             if (cf.AssetCount > 0) t.Rows.Add("الأصول الثابتة (" + cf.AssetCount + "، بسعر الشراء بالدولار)", Fmt(cf.Assets) + " ل.س");

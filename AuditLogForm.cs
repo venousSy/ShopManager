@@ -477,6 +477,7 @@ namespace ShopManager
             { "Payments", "دفعة" }, { "Expenses", "مصروف" }, { "CustomerLedger", "سطر من الدفتر القديم" }, { "PackBarcodes", "رابط علبة" },
             { "ProductAliases", "اسم عند المورد" }, { "Shifts", "وردية" }, { "Settings", "إعداد" }, { "App", "" },
             { "Offers", "عرض" }, { "OfferDays", "يوم عرض" }, { "OfferItems", "صنف في عرض" },
+            { "ValueGroups", "بند بضاعة بالقيمة" }, { "ValueGroupItems", "صنف في بند بالقيمة" }, { "ValueCounts", "قيمة بضاعة" },
         };
 
         static string TableAr(string t) { return TableNames.TryGetValue(t ?? "", out string s) ? s : t; }
@@ -500,6 +501,8 @@ namespace ShopManager
             { "PackPieces", "قطع العلبة" }, { "V", "القيمة" },
             { "Title", "اسم العرض" }, { "FromTime", "من الساعة" }, { "ToTime", "إلى الساعة" }, { "Stopped", "موقوف" }, { "CreatedAt", "أُنشئ" },
             { "OfferId", "العرض" }, { "Day", "اليوم" }, { "OfferPrice", "سعر العرض" }, { "ListPrice", "السعر قبل العرض" },
+            { "ValueGroupId", "رقم البند" }, { "Value", "القيمة" }, { "Expected", "المتوقع" }, { "DiffSyp", "الفرق عن المتوقع (ل.س)" }, { "At", "التاريخ" },
+            { "Void", "ملغى" }, { "VoidReason", "سبب الإلغاء" }, { "VoidAt", "أُلغي في" }, { "VoidBy", "رقم من ألغاه" },
         };
 
         static readonly HashSet<string> SkipCols = new HashSet<string> { "Id", "EditedBy", "EditedAt", "PinSalt", "Norm", "Marks" };
@@ -648,7 +651,7 @@ namespace ShopManager
             {
                 case "Margin": return !num ? s : n < 0 ? "سعر ثابت" : (n * 100).ToString("0.##", Inv) + "%";
                 case "CostCurrency": case "Currency": return s == "USD" ? "دولار" : s == "SYP" ? "ليرة" : s;
-                case "Gift": case "Frozen": case "Active": case "OpenPrice": return num ? (n != 0 ? "نعم" : "لا") : s;
+                case "Gift": case "Frozen": case "Active": case "OpenPrice": case "Void": return num ? (n != 0 ? "نعم" : "لا") : s;
                 case "PartyType": return s == "C" ? "زبون" : s == "S" ? "مورد" : s;
                 case "UserId": case "EditedBy": return num && Names("Users").TryGetValue((long)n, out string un) ? un : s;
                 case "CustomerId": return num && Names("Customers").TryGetValue((long)n, out string cn) ? cn : s;
