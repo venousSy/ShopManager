@@ -10,7 +10,7 @@ namespace ShopManager
     sealed class MoneyPair
     {
         public readonly TextBox Syp = Box(150), Usd = Box(110);
-        readonly bool sypOnly;     // سيريتل كاش والوحدات: ليرة فقط، بلا خانة دولار
+        readonly bool sypOnly;     // شام كاش وسيريتل كاش: ليرة فقط، بلا خانة دولار
 
         static TextBox Box(int w)
         {
@@ -33,14 +33,14 @@ namespace ShopManager
         public void Set(double s, double u) { Syp.Text = s.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture); Usd.Text = u.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture); }
     }
 
-    /// <summary>عدّ الصندوق آخر النهار: من أين جاء المفروض، والموجود بالدرج والمحافظ والوحدات، وما يُنقل إلى الخزنة.</summary>
+    /// <summary>عدّ الصندوق آخر النهار: من أين جاء المفروض، والموجود بالدرج ورصيد شام كاش وسيريتل كاش، وما يُنقل إلى الخزنة.</summary>
     public class CashCountDialog : Form
     {
         static readonly Font Bold = new Font("Segoe UI", 11, FontStyle.Bold);
         DailyCash.Plan plan;
         readonly Func<DailyCash.Plan> refresh;
         readonly TableLayoutPanel lines = new TableLayoutPanel { Dock = DockStyle.Left, Width = 520, ColumnCount = 2, AutoScroll = true, Padding = new Padding(12, 4, 12, 0) };
-        readonly MoneyPair count, sham, syr, units, start, toSafe;
+        readonly MoneyPair count, sham, syr, start, toSafe;
         readonly Label lblLeft = Out(), lblSafe = Out();
         readonly Label lblDiff = new Label { Dock = DockStyle.Fill, Font = new Font("Segoe UI", 15, FontStyle.Bold), TextAlign = ContentAlignment.MiddleCenter };
         readonly Label lblParts = new Label { Dock = DockStyle.Bottom, Height = 26, ForeColor = Color.DimGray, TextAlign = ContentAlignment.MiddleCenter };
@@ -59,11 +59,11 @@ namespace ShopManager
             plan = p; this.refresh = refresh; this.allowBlank = allowBlank;
             UI.Rtl(this);
             Text = p.ReplaceId != 0 && refresh == null ? "تصحيح آخر عدّ" : "عدّ الصندوق وإغلاق الوردية";
-            Width = 1140; Height = Math.Min(720, Screen.PrimaryScreen.WorkingArea.Height);
+            Width = 1140; Height = Math.Min(680, Screen.PrimaryScreen.WorkingArea.Height);
             FormBorderStyle = FormBorderStyle.FixedDialog; StartPosition = FormStartPosition.CenterParent; MinimizeBox = false; MaximizeBox = false;
             lines.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
             lines.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
-            count = new MoneyPair(Calc); sham = new MoneyPair(Calc); syr = new MoneyPair(Calc, true); units = new MoneyPair(Calc, true); start = new MoneyPair(Calc); toSafe = new MoneyPair(Calc);
+            count = new MoneyPair(Calc); sham = new MoneyPair(Calc, true); syr = new MoneyPair(Calc, true); start = new MoneyPair(Calc); toSafe = new MoneyPair(Calc);
 
             var entry = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, AutoScroll = true, Padding = new Padding(12, 6, 12, 4), BackColor = Color.FromArgb(235, 242, 250) };
             entry.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -77,11 +77,8 @@ namespace ShopManager
                 entry.Controls.Add(m.Syp); entry.Controls.Add(sypOnly ? new Label() : (Control)m.Usd);
             }
             Row("المعدود بالدرج الآن:", count);
-            Row("رصيد شام كاش:", sham);
-            if (Money.Zero(p.BaseShamUsd)) sham.Usd.Text = "0";     // لم يكن فيه دولار آخر مرة
-            Row("رصيد سيريتل كاش:", syr, true);
-            if (p.HasUnits) Row("وحدات (قيمتها بسعر الشراء):", units, true);
-            if (p.UnitsLocked) units.Syp.Enabled = false;
+            if (p.HasECash) { Row("رصيد شام كاش:", sham, true); Row("رصيد سيريتل كاش:", syr, true); }
+            if (p.ECashLocked) sham.Syp.Enabled = syr.Syp.Enabled = false;
             if (p.First) { Row("الموجود بالخزنة من قبل (أول مرة فقط):", start); start.Set(0, 0); }
             Row("تنقل من الدرج إلى الخزنة:", toSafe); toSafe.Set(0, 0);
             void Wide(string text, Control c)
@@ -104,10 +101,10 @@ namespace ShopManager
             if (p.Prefill != null)
             {
                 var e = p.Prefill;
-                count.Set(e.CountSyp, e.CountUsd); sham.Set(e.ShamSyp, e.ShamUsd); syr.Set(e.SyrSyp, 0); units.Set(e.Units, 0); toSafe.Set(e.ToSafeSyp, e.ToSafeUsd); if (p.First) start.Set(e.StartSyp, e.StartUsd);
+                count.Set(e.CountSyp, e.CountUsd); sham.Set(e.ShamSyp, 0); syr.Set(e.SyrSyp, 0); toSafe.Set(e.ToSafeSyp, e.ToSafeUsd); if (p.First) start.Set(e.StartSyp, e.StartUsd);
                 txtNote.Text = e.Note;
             }
-            foreach (var m in new[] { sham, start, toSafe })
+            foreach (var m in new[] { start, toSafe })
                 foreach (var t in new[] { m.Syp, m.Usd }) t.Enter += (a, b) => BeginInvoke(new Action(t.SelectAll));     // الصفر يُستبدل بأول رقم
             Shown += (a, b) => { count.Syp.Focus(); count.Syp.SelectAll(); };
             FillLines();
@@ -120,20 +117,20 @@ namespace ShopManager
             {
                 CountSyp = count.S, CountUsd = count.U, ToSafeSyp = toSafe.S, ToSafeUsd = toSafe.U,
                 StartSyp = plan.First ? start.S : 0, StartUsd = plan.First ? start.U : 0, Note = txtNote.Text.Trim(),
-                ShamSyp = sham.S, ShamUsd = sham.U, SyrSyp = syr.S, Units = plan.HasUnits ? units.S : 0
+                ShamSyp = sham.S, SyrSyp = syr.S
             };
         }
 
         /// <summary>أول خانة ناقصة، أو null. (0 يُكتب صراحةً كي لا يُنسى شيء)</summary>
         TextBox MissingBox()
         {
-            foreach (var m in new[] { count, sham, syr, plan.HasUnits ? units : null, plan.First ? start : null, toSafe })
+            foreach (var m in new[] { count, plan.HasECash ? sham : null, plan.HasECash ? syr : null, plan.First ? start : null, toSafe })
                 if (m != null && m.Missing != null) return m.Missing;
             return null;
         }
 
         /// <summary>لم يُكتب شيء من الموجود: إغلاق بلا عدّ.</summary>
-        bool NothingTyped { get { return count.Blank && sham.Syp.Text.Trim() == "" && syr.Syp.Text.Trim() == "" && (!plan.HasUnits || units.Syp.Text.Trim() == ""); } }
+        bool NothingTyped { get { return count.Blank && sham.Syp.Text.Trim() == "" && syr.Syp.Text.Trim() == ""; } }
 
         void FillLines()
         {
@@ -149,11 +146,7 @@ namespace ShopManager
             void Opt(string plus, string minus, double v) { if (!Money.Zero(v)) L(v > 0 ? "+ " + plus : "− " + minus, Money.F(Math.Abs(v))); }
             var p = plan; var w = p.Flow;
             if (p.HasBase)
-            {
                 L((p.BaseKind == "snapshot" ? "النقد عند لقطة رأس المال " : p.BaseKind == "morning" ? "بالدرج عند افتتاح " : "بقي بالدرج بعد عدّ ") + ValueGoods.When(p.BaseAt), DailyCash.Fmt(p.BaseSyp, p.BaseUsd));
-                if (p.BaseShamSyp != 0 || p.BaseShamUsd != 0) L("+ شام كاش عند آخر عدّ", p.BaseShamUsd == 0 ? Money.F(p.BaseShamSyp) : DailyCash.Fmt(p.BaseShamSyp, p.BaseShamUsd));
-                if (p.BaseSyrSyp != 0) L("+ سيريتل كاش عند آخر عدّ", Money.F(p.BaseSyrSyp));
-            }
             else L("لا توجد نقطة بداية: هذا العدّ هو البداية، والمقارنة من بعده", "");
             L("المبيعات " + Money.F(w.Sales) + "، منها دَين " + Money.F(w.Debt), "");
             L("+ المقبوض من المبيعات", Money.F(w.Paid));
@@ -165,10 +158,10 @@ namespace ShopManager
             Opt("ثمن أصول بيعت", "شراء أصول ثابتة", w.Assets);
             Opt("جاء من الخزنة خلال النهار", "نُقل إلى الخزنة خلال النهار", p.Moved);
             Opt("ارتفاع سعر الدولار الموجود (" + Num(p.BaseRate) + " ← " + Num(p.Rate) + ")", "نزول سعر الدولار الموجود (" + Num(p.BaseRate) + " ← " + Num(p.Rate) + ")", p.Fx);
-            if (p.HasBase && p.HasUnits)
+            if (p.HasBase && p.HasECash)
             {
-                L("المصاري المفروضة", Money.F(p.ExpectedMoney()));
-                L("+ الوحدات: كانت " + Money.F(p.BaseUnits) + (p.UnitsIn != 0 ? "، عُبّئ " + Money.F(p.UnitsIn) : "") + "، انباع بكلفة " + Money.F(p.UnitsOut), p.ExpectedUnits < 0 ? "− " + Money.F(-p.ExpectedUnits) : Money.F(p.ExpectedUnits));
+                L(p.First ? "النقد المفروض (الدرج والخزنة)" : "المفروض بالدرج", Money.F(p.ExpectedMoney()));
+                L("+ الرصيد: كان " + Money.F(p.BaseECash) + (p.ECashIn != 0 ? "، تعبئة " + Money.F(p.ECashIn) : "") + "، انباع بكلفة " + Money.F(p.ECashOut), p.ExpectedECash < 0 ? "− " + Money.F(-p.ExpectedECash) : Money.F(p.ExpectedECash));
             }
             if (p.HasBase) L("= المفروض كله، بالليرة", Money.F(p.Expected()), true);
             lines.ResumeLayout();
@@ -197,13 +190,13 @@ namespace ShopManager
             }
         }
 
-        /// <summary>الفرق مفصّلاً حين لا يكفي المجموع: المصاري لحال والوحدات لحال، والتحويل بينهما إن وُجد.</summary>
+        /// <summary>الفرق مفصّلاً حين لا يكفي المجموع: النقد لحال والرصيد لحال، والتحويل بينهما إن وُجد.</summary>
         string Parts(DailyCash.Entry e)
         {
-            double m = plan.DiffMoney(e), u = plan.DiffUnits(e), c = plan.Converted(e);
+            double m = plan.DiffMoney(e), u = plan.DiffECash(e), c = plan.Converted(e);
             if (Money.Zero(u)) return "";
-            return "المصاري: " + DailyCash.DiffText(m) + "   |   الوحدات: " + DailyCash.DiffText(u) +
-                   (Math.Abs(c) < 0.5 ? "" : c > 0 ? "   (تعبئة وحدات بلا فاتورة: " + Money.F(c) + "، محسوبة)" : "   (وحدات صارت مصاري: " + Money.F(-c) + "، محسوبة)");
+            return "النقد: " + DailyCash.DiffText(m) + "   |   الرصيد: " + DailyCash.DiffText(u) +
+                   (Math.Abs(c) < 0.5 ? "" : c > 0 ? "   (نقد صار رصيد: " + Money.F(c) + "، محسوب)" : "   (رصيد صار نقد: " + Money.F(-c) + "، محسوب)");
         }
 
         void Save()
@@ -222,8 +215,8 @@ namespace ShopManager
             TextBox box = MissingBox();
             if (box != null)
             {
-                UI.Warn(this, box == sham.Syp ? "اكتب رصيد شام كاش (0 إن لم يوجد)." : box == syr.Syp ? "اكتب رصيد سيريتل كاش (0 إن لم يوجد)." : box == units.Syp ? "اكتب قيمة الوحدات (0 إن لم توجد)." :
-                              box == count.Usd || box == sham.Usd || box == start.Usd || box == toSafe.Usd ? "اكتب الدولار أيضاً (0 إن لم يوجد)." : "اكتب الليرة أيضاً (0 إن لم توجد).");
+                UI.Warn(this, box == sham.Syp ? "اكتب رصيد شام كاش (0 إن لم يوجد)." : box == syr.Syp ? "اكتب رصيد سيريتل كاش (0 إن لم يوجد)." :
+                              box == count.Usd || box == start.Usd || box == toSafe.Usd ? "اكتب الدولار أيضاً (0 إن لم يوجد)." : "اكتب الليرة أيضاً (0 إن لم توجد).");
                 box.Focus();
                 return;
             }
@@ -368,7 +361,7 @@ namespace ShopManager
                 g.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             }
             grid.ColumnHeadersHeight = 62;
-            // 18 عموداً: خط أصغر وارتفاع على قدر المحتوى (الدولار سطر تحت الليرة)
+            // 17 عموداً: خط أصغر وارتفاع على قدر المحتوى (الدولار سطر تحت الليرة)
             grid.Font = new Font("Segoe UI", 10);
             grid.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             grid.DefaultCellStyle.Padding = new Padding(1, 8, 1, 8);
@@ -383,16 +376,15 @@ namespace ShopManager
             LossUi.Col(grid, "Exp", "مصاريف", 8, m);
             LossUi.Col(grid, "Other", "غير ذلك", 7, signed);
             LossUi.Col(grid, "Safe", "من/إلى\nالخزنة", 9, signed);
-            LossUi.Col(grid, "Units0", "حركة\nالوحدات", 8, signed);
+            LossUi.Col(grid, "ECash0", "حركة\nالرصيد", 8, signed);
             LossUi.Col(grid, "Expected", "المفروض", 9, m);
             LossUi.Col(grid, "CountSyp", "الدرج", 9, m);
             LossUi.Col(grid, "ShamSyp", "شام\nكاش", 9, m);
             LossUi.Col(grid, "SyrSyp", "سيريتل\nكاش", 8, m);
-            LossUi.Col(grid, "Units", "وحدات", 8, m);
             LossUi.Col(grid, "Diff", "الفرق", 11);
             LossUi.Col(grid, "ToSafe", "نُقل\nللخزنة", 9);
             LossUi.Col(grid, "Morning", "الصباح", 9);
-            grid.Columns["ToSafe"].DefaultCellStyle.WrapMode = grid.Columns["CountSyp"].DefaultCellStyle.WrapMode = grid.Columns["ShamSyp"].DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+            grid.Columns["ToSafe"].DefaultCellStyle.WrapMode = grid.Columns["CountSyp"].DefaultCellStyle.WrapMode = DataGridViewTriState.True;
             grid.CellFormatting += (a, e) =>
             {
                 if (e.RowIndex < 0) return;
@@ -406,9 +398,9 @@ namespace ShopManager
                     e.FormattingApplied = true;
                     return;
                 }
-                if (col == "ShamSyp" || col == "CountSyp")
+                if (col == "CountSyp")
                 {
-                    double usd = Db.D(r[col == "ShamSyp" ? "ShamUsd" : "CountUsd"]);
+                    double usd = Db.D(r["CountUsd"]);
                     if (usd != 0) { e.Value = Money.F(Db.D(r[col])) + "\n" + ValueGoods.M(usd, "USD"); e.FormattingApplied = true; }
                     return;
                 }
@@ -438,8 +430,8 @@ namespace ShopManager
             var note = new Label
             {
                 Dock = DockStyle.Bottom, Height = 52, Padding = new Padding(8, 6, 8, 0), ForeColor = Color.DimGray,
-                Text = "آخر النهار: زر «إغلاق الوردية» في الشاشة الرئيسية يطلب الموجود بالدرج وشام كاش وسيريتل كاش والوحدات، وما تنقله إلى الخزنة. الصباح: يسألك البرنامج عن المتروك بالدرج.\n" +
-                       "المفروض = البداية + (المبيعات − الدين) + دفعات الزبائن − المشتريات − المصاريف ± غير ذلك (مرتجعات، شركاء، سعر الدولار) ± الخزنة ± الوحدات (تعبئة − كلفة ما بيع). كله بالليرة."
+                Text = "آخر النهار: زر «إغلاق الوردية» في الشاشة الرئيسية يطلب الموجود بالدرج ورصيد شام كاش وسيريتل كاش، وما تنقله إلى الخزنة. الصباح: يسألك البرنامج عن المتروك بالدرج.\n" +
+                       "المفروض = البداية + (المبيعات − الدين) + دفعات الزبائن − المشتريات − المصاريف ± غير ذلك (مرتجعات، شركاء، سعر الدولار) ± الخزنة ± الرصيد (تعبئة − كلفة ما بيع). كله بالليرة."
             };
             var bottom = new Panel { Dock = DockStyle.Bottom, Height = 230 };
             bottom.Controls.Add(gridS);
@@ -455,8 +447,8 @@ namespace ShopManager
         {
             var p = DailyCash.Prepare();
             double all = p.Expected() + p.SafeSyp + p.SafeUsd * p.Rate;
-            lblNow.Text = (p.HasBase ? (p.First ? "المفروض الآن (الدرج والخزنة والمحافظ): " : "المفروض الآن (الدرج وشام كاش وسيريتل كاش): ") + Money.F(p.ExpectedMoney()) + " ل.س (الدولار بسعر " + p.Rate.ToString("0.##") + ")" +
-                             (p.HasUnits ? "   |   وحدات: " + (p.ExpectedUnits < 0 ? "ناقصة " : "") + Money.F(Math.Abs(p.ExpectedUnits)) + " ل.س" : "") : "لم يُعدّ الصندوق بعد") + "\n" +
+            lblNow.Text = (p.HasBase ? (p.First ? "المفروض الآن (الدرج والخزنة): " : "المفروض بالدرج الآن: ") + Money.F(p.ExpectedMoney()) + " ل.س (الدولار بسعر " + p.Rate.ToString("0.##") + ")" +
+                             (p.HasECash ? "   |   رصيد شام كاش وسيريتل كاش: " + (p.ExpectedECash < 0 ? "ناقص " : "") + Money.F(Math.Abs(p.ExpectedECash)) + " ل.س" : "") : "لم يُعدّ الصندوق بعد") + "\n" +
                           (p.First ? "الخزنة: تُكتب عند أول عدّ مع إغلاق الوردية" : "المسجّل بالخزنة: " + DailyCash.Fmt(p.SafeSyp, p.SafeUsd) + (p.HasBase ? "   |   الكل معاً: " + Money.F(all) + " ل.س" : ""));
             grid.DataSource = DailyCash.Days(true);
             gridS.DataSource = DailyCash.SafeHistory();
@@ -499,7 +491,7 @@ namespace ShopManager
             var t = DailyCash.Days(false);
             t.PrimaryKey = new DataColumn[0];
             t.Columns.Remove("Id");
-            string[] ar = { "من", "إلى", "البداية", "المبيعات", "منها دين", "دفعات الزبائن", "مشتريات وموردون", "مصاريف", "غير ذلك", "مع الخزنة", "حركة الوحدات", "المفروض", "الدرج ل.س", "الدرج $", "شام كاش ل.س", "شام كاش $", "سيريتل كاش", "وحدات", "الفرق", "نُقل للخزنة", "الصباح", "ملاحظة" };
+            string[] ar = { "من", "إلى", "البداية", "المبيعات", "منها دين", "دفعات الزبائن", "مشتريات وموردون", "مصاريف", "غير ذلك", "مع الخزنة", "حركة الرصيد", "المفروض", "الدرج ل.س", "الدرج $", "شام كاش", "سيريتل كاش", "الفرق", "نُقل للخزنة", "الصباح", "ملاحظة" };
             for (int i = 0; i < ar.Length; i++) t.Columns[i].ColumnName = ar[i];
             var s = DailyCash.SafeHistory();
             string[] sr = { "الوقت", "الحركة", "ليرة", "دولار", "الرصيد ل.س", "الرصيد $", "ملاحظة", "المستخدم" };

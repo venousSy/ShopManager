@@ -28,7 +28,7 @@ namespace ShopManager
         public sealed class Flow
         {
             public double Purchases, PurchaseReturns, Sales, SaleReturns, SaleCost, ReturnCost, Losses;
-            /// <summary>دخل بلا فاتورة مشتريات: اكتشفه عدّ الصندوق اليومي (وحدات عُبّئت من الدرج أو المحافظ). سالب = خرج.</summary>
+            /// <summary>دخل بلا فاتورة مشتريات: اكتشفه عدّ الصندوق اليومي (رصيد عُبّئ من الدرج، أو زبون دفع على المحفظة). سالب = خرج.</summary>
             public double Converted;
             public double NetPurchases { get { return Purchases - PurchaseReturns + Converted; } }
             public double NetSales { get { return Sales - SaleReturns; } }
@@ -93,7 +93,7 @@ namespace ShopManager
                 SaleReturns = Q(Syp("i.Qty*i.UnitPrice", "h.Date"), rets, "h.Date"),
                 ReturnCost = Q(Syp("i.Qty*" + Sql.Cost("i"), "h.Date"), rets, "h.Date"),
                 Losses = Q(Syp("i.Qty*i.UnitCost", "i.Date"), "StockLosses i", "i.Date"),
-                Converted = Db.D(Db.Scalar("SELECT IFNULL(SUM(Conv" + (usd ? "/Rate" : "") + "),0) FROM CashDays WHERE Void=0 AND UnitsGroup=@p0 AND At>@p1 AND At<=@p2 AND Id<>@p3", groupId, from, to, exceptDay)),
+                Converted = Db.D(Db.Scalar("SELECT IFNULL(SUM(Conv" + (usd ? "/Rate" : "") + "),0) FROM CashDays WHERE Void=0 AND ECashGroup=@p0 AND At>@p1 AND At<=@p2 AND Id<>@p3", groupId, from, to, exceptDay)),
             };
         }
 
@@ -199,8 +199,8 @@ namespace ShopManager
                 "UNION ALL SELECT substr(h.Date,1,16), 'مرتجع بيع', IFNULL(i.Name,''), ROUND(i.Qty*i.UnitPrice,2) FROM SaleReturnItems i JOIN SaleReturns h ON h.Id=i.ReturnId" + W("h.Date") +
                 "UNION ALL SELECT substr(h.Date,1,16), 'مرتجع شراء', IFNULL(p.Name,''), ROUND(i.Qty*i.UnitCost" + syp + ",2) FROM PurchaseReturnItems i JOIN PurchaseReturns h ON h.Id=i.ReturnId LEFT JOIN Products p ON p.Id=i.ProductId" + W("h.Date") +
                 "UNION ALL SELECT substr(i.Date,1,16), 'تالف', IFNULL(i.Name,'') || ' (' || i.Reason || ')', ROUND(i.Qty*i.UnitCost,2) FROM StockLosses i" + W("i.Date") +
-                "UNION ALL SELECT substr(At,1,16), 'من عدّ الصندوق', CASE WHEN Conv>0 THEN 'تعبئة من المصاري بلا فاتورة' ELSE 'خرج مقابل مصاري بلا فاتورة' END, ROUND(ABS(Conv),2) " +
-                "FROM CashDays WHERE Void=0 AND Conv<>0 AND UnitsGroup=@p0 AND At>@p1 AND At<=@p2 " +
+                "UNION ALL SELECT substr(At,1,16), 'من عدّ الصندوق', CASE WHEN Conv>0 THEN 'دخل بدل نقد بلا فاتورة' ELSE 'خرج بدل نقد بلا فاتورة' END, ROUND(ABS(Conv),2) " +
+                "FROM CashDays WHERE Void=0 AND Conv<>0 AND ECashGroup=@p0 AND At>@p1 AND At<=@p2 " +
                 "ORDER BY 1 DESC, 2", groupId, from, to);
         }
         // ---------------- الكتابة ----------------

@@ -505,11 +505,11 @@ namespace ShopManager
             { "ValueGroupId", "رقم البند" }, { "Value", "القيمة" }, { "Expected", "المتوقع" }, { "DiffSyp", "الفرق عن المتوقع (ل.س)" }, { "At", "التاريخ" },
             { "Void", "ملغى" }, { "VoidReason", "سبب الإلغاء" }, { "VoidAt", "أُلغي في" }, { "VoidBy", "رقم من ألغاه" },
             { "CountSyp", "المعدود ل.س" }, { "CountUsd", "المعدود $" }, { "Diff", "الفرق" }, { "MorningAt", "وقت الافتتاح" }, { "MorningSyp", "الصباح ل.س" },
-            { "ShamSyp", "شام كاش ل.س" }, { "ShamUsd", "شام كاش $" }, { "SyrSyp", "سيريتل كاش" }, { "Units", "وحدات" }, { "Conv", "تحوّل بين المصاري والوحدات" },
+            { "ShamSyp", "شام كاش" }, { "SyrSyp", "سيريتل كاش" }, { "ECash", "الرصيد معاً" }, { "Conv", "تحوّل بين النقد والرصيد" },
             { "MorningUsd", "الصباح $" }, { "MorningRate", "سعر الصرف صباحاً" }, { "MorningDiff", "فرق الصباح" }, { "MorningBy", "رقم من افتتح" },
         };
 
-        static readonly HashSet<string> SkipCols = new HashSet<string> { "Id", "EditedBy", "EditedAt", "PinSalt", "Norm", "Marks", "MoveMark", "UnitsInMark", "UnitsOutMark", "UnitsRef", "UnitsGroup" };
+        static readonly HashSet<string> SkipCols = new HashSet<string> { "Id", "EditedBy", "EditedAt", "PinSalt", "Norm", "Marks", "MoveMark", "ECashInMark", "ECashOutMark", "ECashRef", "ECashGroup" };
 
         static readonly Dictionary<string, string> SettingNames = new Dictionary<string, string>
         {
