@@ -189,8 +189,16 @@ namespace ShopManager
             bool firstUpload = false;
             if (cfg.Enabled && !PrecheckHandover(owner, cfg, out firstUpload)) return false;
             Report r = Build(cfg);
-            double? counted;
-            if (!AskCounted(owner, r, cfg, out counted)) return false;
+            DailyCash.Plan plan;
+            DailyCash.Entry entry;     // null: وافق على الإغلاق دون عدّ
+            Func<DailyCash.Plan> prepare = () => DailyCash.Prepare(cfg.Machine, r.Start);
+            string head = "المستخدم: " + (Session.User != null ? Session.User.Name : "") + "   |   الجهاز: " + cfg.Machine + "\nفواتير البيع في الوردية: " + r.Invoices + "   |   بدأت " + (r.Start.Length >= 16 ? ValueGoods.When(r.Start) : r.Start);
+            using (var f = new CashCountDialog(prepare(), head, cfg.Enabled ? "إغلاق الوردية وتسليم" : "إغلاق الوردية", true, prepare))
+            {
+                if (f.ShowDialog(owner) != DialogResult.OK) return false;
+                plan = f.Plan; entry = f.Result;
+            }
+            r = Build(cfg);            // قد تدخل حركة والنافذة مفتوحة
             if (firstUpload)
             {
                 // المجلد فارغ: هذا الجهاز يصبح صاحب النسخة الأولى (مستلماً)، ثم يُسلّم عادياً بالأسفل
@@ -201,12 +209,21 @@ namespace ShopManager
                     return false;
                 }
             }
+            double? counted = null;
+            if (entry != null)
+            {
+                DailyCash.Save(plan, entry);
+                // سجل الورديات يعرض المعدود كتغيّر خلال الوردية: المتوقع + الفرق
+                double? diff = DailyCash.ShiftDiff(cfg.Machine, r.Start);
+                if (diff.HasValue) counted = r.ExpectedCash + diff.Value;
+            }
             Record(cfg, r, counted);
             // قبل رفع الملف، كي يصل الحدث إلى الجهاز الآخر مع البيانات
             Audit.Event(cfg.Enabled ? "إغلاق الوردية وتسليم" : "إغلاق الوردية",
                 "بداية الوردية: " + r.Start + "، فواتير البيع: " + r.Invoices + "، صافي المبيعات: " + Audit.M(r.NetSales) +
                 "، المتوقع بالصندوق: " + Audit.M(r.ExpectedCash) +
-                (counted.HasValue ? "، المعدود: " + Audit.M(counted.Value) + "، الفرق: " + Audit.M(counted.Value - r.ExpectedCash) : "، لم يُعَدّ الصندوق"),
+                (entry == null ? "، لم يُعَدّ الصندوق" : "، بالدرج: " + DailyCash.Fmt(entry.CountSyp, entry.CountUsd) + (plan.HasBase ? " (" + DailyCash.DiffText(plan.Diff(entry)) + ")" : "") +
+                    (entry.ToSafeSyp != 0 || entry.ToSafeUsd != 0 ? "، نُقل إلى الخزنة: " + DailyCash.Fmt(entry.ToSafeSyp, entry.ToSafeUsd) : "")),
                 "Shifts", null, cfg.Machine);
             if (!cfg.Enabled)
             {
@@ -262,68 +279,6 @@ namespace ShopManager
                 default:
                     UI.Warn(owner, "تعذّر فحص المجلد المشترك: " + pre.Message + "\nلم تُغلق الوردية.");
                     return false;
-            }
-        }
-
-        const string NotCounted = "⚠ اكتب المبلغ المعدود: الإقفال الشهري يحتاجه.";
-
-        static bool AskCounted(Form owner, Report r, SyncConfig cfg, out double? counted)
-        {
-            counted = null;
-            using (var f = new Form())
-            {
-                UI.Rtl(f);
-                f.Text = cfg.Enabled ? "إغلاق الوردية وتسليم" : "إغلاق الوردية";
-                f.Width = 560; f.Height = 605;
-                f.FormBorderStyle = FormBorderStyle.FixedDialog;
-                f.StartPosition = FormStartPosition.CenterParent;
-                f.MinimizeBox = false; f.MaximizeBox = false;
-                Func<double, string> n = Money.F;
-                var lbl = new Label
-                {
-                    Dock = DockStyle.Top, Height = 375, Padding = new Padding(16),
-                    Text = "الجهاز: " + cfg.Machine + (Session.User != null ? "   |   المستخدم: " + Session.User.Name : "") + "\nبداية الوردية: " + r.Start + "\n\n" +
-                           "فواتير البيع: " + r.Invoices + "   |   صافي المبيعات: " + n(r.NetSales) + " ل.س\n\n" +
-                           "+ المقبوض من المبيعات: " + n(r.SalesPaid) + "\n" +
-                           "+ دفعات الزبائن: " + n(r.CustomerPayments) + "\n" +
-                           "− دفعات للموردين: " + n(r.SupplierPayments) + "\n" +
-                           "− المدفوع في فواتير المشتريات: " + n(r.PurchasesPaid) + "\n" +
-                           "− المصاريف: " + n(r.Expenses) + "\n" +
-                           "− المردود نقداً للزبائن: " + n(r.SaleRefunds) + "\n" +
-                           "+ المسترد نقداً من الموردين: " + n(r.PurchaseRefunds) + "\n" +
-                           (r.PartnerCash != 0 ? (r.PartnerCash > 0 ? "+ " : "− ") + "إيداع/سحب الشركاء: " + n(Math.Abs(r.PartnerCash)) + "\n" : "") +
-                           (r.AssetsCash != 0 ? (r.AssetsCash > 0 ? "+ " : "− ") + "أصول ثابتة (شراء/بيع): " + n(Math.Abs(r.AssetsCash)) + "\n" : "") + "\n" +
-                           "= التغيّر المتوقع في الصندوق خلال الوردية: " + n(r.ExpectedCash) + " ل.س"
-                };
-                var row = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 56, Padding = new Padding(12, 8, 12, 0) };
-                var txt = new TextBox { Width = 160, Font = new Font("Segoe UI", 13) };
-                row.Controls.Add(new Label { Text = "الصندوق الآن − مبلغ البداية:", AutoSize = true, Margin = new Padding(4, 10, 4, 0) });
-                row.Controls.Add(txt);
-                var diff = new Label { Dock = DockStyle.Top, Height = 36, Padding = new Padding(16, 0, 16, 0), Font = new Font("Segoe UI", 12, FontStyle.Bold) };
-                txt.TextChanged += (a, b) =>
-                {
-                    if (txt.Text.Trim() == "") { diff.Text = NotCounted; diff.ForeColor = Color.Firebrick; return; }
-                    double d = Db.Num(txt.Text) - r.ExpectedCash;
-                    diff.Text = Math.Abs(d) < 0.5 ? "✔ الصندوق مطابق" : (d > 0 ? "زيادة: " : "نقص: ") + n(Math.Abs(d)) + " ل.س";
-                    diff.ForeColor = Math.Abs(d) < 0.5 ? Color.DarkGreen : Color.Firebrick;
-                };
-                var ok = new Button { Text = cfg.Enabled ? "إغلاق الوردية وتسليم" : "إغلاق الوردية", Dock = DockStyle.Bottom, Height = 48, DialogResult = DialogResult.OK };
-                var cancel = new Button { Text = "إلغاء", Dock = DockStyle.Bottom, Height = 40, DialogResult = DialogResult.Cancel };
-                f.Controls.Add(diff); f.Controls.Add(row); f.Controls.Add(lbl);
-                f.Controls.Add(ok); f.Controls.Add(cancel);
-                f.AcceptButton = ok; f.CancelButton = cancel;
-                diff.Text = NotCounted; diff.ForeColor = Color.Firebrick;
-                while (true)
-                {
-                    if (f.ShowDialog(owner) != DialogResult.OK) return false;
-                    if (txt.Text.Trim() != "") { counted = Db.Num(txt.Text); return true; }
-                    // عدّ الصندوق غير إجباري (قرار الشركاء)، لكن تنبيه قوي: الإقفال الشهري يعتمد على النقد المعدود
-                    if (MessageBox.Show(owner, "⚠ لم تعدّ الصندوق.\n\nبدون العدّ لا يُعرف إن كان في الصندوق نقص أو زيادة، والإقفال الشهري وحساب الأرباح يعتمدان على النقد المعدود.\n\n" +
-                                               "هل تريد الإغلاق بدون عدّ؟ (اختر «لا» للرجوع وكتابة المبلغ)", "الصندوق لم يُعَدّ",
-                                        MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
-                                        MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign) == DialogResult.Yes) return true;
-                    txt.Focus();
-                }
             }
         }
     }

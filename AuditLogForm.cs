@@ -137,7 +137,7 @@ namespace ShopManager
             new KeyValuePair<string, string>("الزبائن والدفعات", "a.Tbl IN ('Customers','Suppliers','Payments','CustomerLedger')"),
             new KeyValuePair<string, string>("الدخول والمستخدمون", "(a.Op IN ('دخول','تبديل المستخدم','رمز دخول خاطئ','خروج') OR a.Tbl='Users')"),
             new KeyValuePair<string, string>("الطباعة والإرسال", "(a.Op LIKE '%طباعة%' OR a.Op LIKE 'إرسال%' OR a.Op LIKE 'تصدير%')"),
-            new KeyValuePair<string, string>("الورديات والتسليم", "(a.Op LIKE '%وردية%' OR a.Op LIKE 'استلام%' OR a.Tbl='Shifts')"),
+            new KeyValuePair<string, string>("الورديات والتسليم", "(a.Op LIKE '%وردية%' OR a.Op LIKE 'استلام%' OR a.Tbl IN ('Shifts','CashDays','SafeMoves'))"),
             new KeyValuePair<string, string>("الإعدادات", "a.Tbl='Settings'"),
             new KeyValuePair<string, string>("التراجع", "a.Op LIKE 'تراجع%'"),
         };
@@ -478,6 +478,7 @@ namespace ShopManager
             { "ProductAliases", "اسم عند المورد" }, { "Shifts", "وردية" }, { "Settings", "إعداد" }, { "App", "" },
             { "Offers", "عرض" }, { "OfferDays", "يوم عرض" }, { "OfferItems", "صنف في عرض" },
             { "ValueGroups", "بند بضاعة بالقيمة" }, { "ValueGroupItems", "صنف في بند بالقيمة" }, { "ValueCounts", "قيمة بضاعة" },
+            { "CashDays", "عدّ الصندوق" }, { "SafeMoves", "حركة خزنة" },
         };
 
         static string TableAr(string t) { return TableNames.TryGetValue(t ?? "", out string s) ? s : t; }
@@ -503,9 +504,11 @@ namespace ShopManager
             { "OfferId", "العرض" }, { "Day", "اليوم" }, { "OfferPrice", "سعر العرض" }, { "ListPrice", "السعر قبل العرض" },
             { "ValueGroupId", "رقم البند" }, { "Value", "القيمة" }, { "Expected", "المتوقع" }, { "DiffSyp", "الفرق عن المتوقع (ل.س)" }, { "At", "التاريخ" },
             { "Void", "ملغى" }, { "VoidReason", "سبب الإلغاء" }, { "VoidAt", "أُلغي في" }, { "VoidBy", "رقم من ألغاه" },
+            { "CountSyp", "المعدود ل.س" }, { "CountUsd", "المعدود $" }, { "Diff", "الفرق" }, { "MorningAt", "وقت الافتتاح" }, { "MorningSyp", "الصباح ل.س" },
+            { "MorningUsd", "الصباح $" }, { "MorningRate", "سعر الصرف صباحاً" }, { "MorningDiff", "فرق الصباح" }, { "MorningBy", "رقم من افتتح" },
         };
 
-        static readonly HashSet<string> SkipCols = new HashSet<string> { "Id", "EditedBy", "EditedAt", "PinSalt", "Norm", "Marks" };
+        static readonly HashSet<string> SkipCols = new HashSet<string> { "Id", "EditedBy", "EditedAt", "PinSalt", "Norm", "Marks", "MoveMark" };
 
         static readonly Dictionary<string, string> SettingNames = new Dictionary<string, string>
         {

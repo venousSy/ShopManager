@@ -811,6 +811,18 @@ namespace ShopManager
             Exec("CREATE INDEX IF NOT EXISTS ix_ratehistory_at ON RateHistory(At)");
             NoteRate();
 
+            // الصندوق اليومي (DailyCash.cs): عدّ الدرج مع إغلاق الوردية، ومبلغ الصباح، وحركات الخزنة. كل عملة في عمودها.
+            // لا تُحذف؛ تُلغى فقط (Void). Flow = حركة النقد بين العدّين بنداً بنداً، وMarks = المجموع منذ البداية لحظة العدّ (CashParts.Text).
+            // SafeMoves: Syp/Usd بإشارة أثرها على الخزنة. DayId = نُقل مع ذلك العدّ، NULL = نُقل خلال النهار.
+            Exec("CREATE TABLE IF NOT EXISTS CashDays(Id INTEGER PRIMARY KEY AUTOINCREMENT, Machine TEXT, ShiftStart TEXT, At TEXT NOT NULL, " +
+                 "BaseKind TEXT, BaseAt TEXT, BaseSyp REAL, BaseUsd REAL, BaseRate REAL, Rate REAL NOT NULL, Flow TEXT, MoveSyp REAL, MoveUsd REAL, " +
+                 "StartSyp REAL, StartUsd REAL, First INTEGER NOT NULL DEFAULT 0, Expected REAL, CountSyp REAL NOT NULL, CountUsd REAL NOT NULL, Diff REAL, " +
+                 "ToSafeSyp REAL, ToSafeUsd REAL, LeftSyp REAL NOT NULL, LeftUsd REAL NOT NULL, Marks TEXT NOT NULL, MoveMark INTEGER NOT NULL DEFAULT 0, " +
+                 "MorningAt TEXT, MorningSyp REAL, MorningUsd REAL, MorningRate REAL, MorningDiff REAL, MorningBy INTEGER, " +
+                 "Note TEXT, UserId INTEGER, Void INTEGER NOT NULL DEFAULT 0, VoidReason TEXT, VoidAt TEXT, VoidBy INTEGER)");
+            Exec("CREATE TABLE IF NOT EXISTS SafeMoves(Id INTEGER PRIMARY KEY AUTOINCREMENT, At TEXT NOT NULL, Kind TEXT NOT NULL, Syp REAL NOT NULL DEFAULT 0, Usd REAL NOT NULL DEFAULT 0, " +
+                 "Rate REAL, DayId INTEGER, Note TEXT, UserId INTEGER, Void INTEGER NOT NULL DEFAULT 0)");
+
             // اختصارات فاتورة البيع (رصيد، بذر، عرق بلدي بأحجامه): أول تشغيل فقط
             QuickKeys.Seed();
 

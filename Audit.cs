@@ -74,6 +74,8 @@ namespace ShopManager
             { "ValueGroups", "{R}.Name" },
             { "ValueGroupItems", "(SELECT Name FROM Products WHERE Id={R}.ProductId)" },
             { "ValueCounts", "(SELECT Name FROM ValueGroups WHERE Id={R}.ValueGroupId)" },
+            { "CashDays", "'عدّ الصندوق ' || substr({R}.At,1,16)" },
+            { "SafeMoves", "'حركة الخزنة ' || {R}.Id" },
         };
 
         /// <summary>جداول يُضاف لها عمود "أضافه" (UserId). الفواتير والدفعات والمصاريف والورديات أُضيف لها سابقاً في Db.Init.</summary>

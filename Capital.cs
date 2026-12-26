@@ -7,6 +7,43 @@ using System.Windows.Forms;
 namespace ShopManager
 {
     /// <summary>
+    /// حركة النقد بنودها كلٌّ وحده بالليرة. Sales وDebt للعرض فقط (المبيعات والدين منها)؛ الداخل للصندوق هو Paid.
+    /// تُحفظ نصاً (Text) مع كل عدّ يومي كمجموع منذ البداية، وحركة اليوم = المجموع الآن − المجموع المحفوظ.
+    /// </summary>
+    public sealed class CashParts
+    {
+        public double Sales, Debt, Paid, CustPay, Purchases, SupPay, Expenses, RefundOut, RefundIn, Partners, Assets;
+        public double Net { get { return Paid + CustPay - Purchases - SupPay - Expenses - RefundOut + RefundIn + Partners + Assets; } }
+
+        double[] All() { return new[] { Sales, Debt, Paid, CustPay, Purchases, SupPay, Expenses, RefundOut, RefundIn, Partners, Assets }; }
+
+        static CashParts From(double[] a)
+        {
+            return new CashParts { Sales = a[0], Debt = a[1], Paid = a[2], CustPay = a[3], Purchases = a[4], SupPay = a[5], Expenses = a[6], RefundOut = a[7], RefundIn = a[8], Partners = a[9], Assets = a[10] };
+        }
+
+        public CashParts Minus(CashParts o)
+        {
+            double[] a = All(), b = o.All();
+            for (int i = 0; i < a.Length; i++) a[i] = Money.R(a[i] - b[i]);
+            return From(a);
+        }
+
+        /// <summary>لا حركة في أي بند (لا يكفي أن يكون الصافي صفراً: مقبوض ومصروف متساويان حركة).</summary>
+        public bool Empty { get { foreach (double v in All()) if (!Money.Zero(v)) return false; return true; } }
+
+        public string Text { get { return string.Join(";", Array.ConvertAll(All(), v => Money.R(v).ToString("0.##", CultureInfo.InvariantCulture))); } }
+
+        public static CashParts Parse(string s)
+        {
+            var a = new double[11];
+            string[] p = (s ?? "").Split(';');
+            for (int i = 0; i < a.Length && i < p.Length; i++) a[i] = Db.Num(p[i]);
+            return From(a);
+        }
+    }
+
+    /// <summary>
     /// رأس المال = المخزون بسعر الشراء + بضاعة غير مجرودة (تقدير) + النقد + ديون الزبائن − ديون الموردين.
     /// مكان واحد للحساب: تقرير الأرباح، ولقطة الاستلام، والإقفال الشهري لاحقاً.
     /// </summary>
@@ -107,24 +144,28 @@ namespace ShopManager
         /// المصاريف لها تاريخ بلا وقت: إن عُرف آخر رقم مصروف لحظة اللقطة (expMark) تُحسب ما بعده بالرقم،
         /// وإلا ما بعد يوم اللقطة (لقطات قديمة).
         /// </summary>
-        public static double CashFlows(string from, long? expMark = null)
+        public static double CashFlows(string from, long? expMark = null) { return CashBreakdown(from, expMark).Net; }
+
+        /// <summary>بنود CashFlows كلٌّ وحده (يستعملها أيضاً الصندوق اليومي، فلا يختلف حسابه عن الإقفال الشهري).</summary>
+        public static CashParts CashBreakdown(string from, long? expMark = null)
         {
             bool all = string.IsNullOrEmpty(from);
             string w = all ? "1=1" : "Date>@p0";
             string wDay = all ? "1=1" : expMark.HasValue ? "Id>" + expMark.Value.ToString(Inv) : "substr(Date,1,10)>substr(@p0,1,10)";
             object p = from ?? "";
-            double salesPaid = Db.D(Db.Scalar("SELECT IFNULL(SUM(Paid),0) FROM Sales WHERE " + w, p));
-            double payC = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE PartyType='C' AND IFNULL(WriteOff,0)=0 AND " + w, p));
-            double purPaid = Db.D(Db.Scalar("SELECT IFNULL(SUM(PaidSYP),0) FROM Purchases WHERE " + w, p));
-            double payS = Db.D(Db.Scalar("SELECT IFNULL(SUM(CASE WHEN IFNULL(Currency,'SYP')='USD' THEN Amount*IFNULL(Rate,1) ELSE Amount END),0) FROM Payments WHERE PartyType='S' AND " + w, p));
-            double exp = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Expenses WHERE IFNULL(PaidBy,0)=0 AND " + wDay, p));   // ما دفعه شريك من جيبه لم يخرج من الصندوق
-            double retC = Db.D(Db.Scalar("SELECT IFNULL(SUM(RefundCash),0) FROM SaleReturns WHERE " + w, p));
-            double retS = Db.D(Db.Scalar("SELECT IFNULL(SUM(CASE WHEN IFNULL(Currency,'SYP')='USD' THEN RefundCash*IFNULL(Rate,1) ELSE RefundCash END),0) FROM PurchaseReturns WHERE " + w, p));
-            // إيداعات الشركاء النقدية وسحوباتهم من الصندوق
-            double partners = Partners.CashAfter(from);
-            // شراء الأصول الثابتة من الصندوق (−) وثمن بيعها (+)
-            double assets = Assets.CashAfter(from);
-            return salesPaid + payC - purPaid - payS - exp - retC + retS + partners + assets;
+            DataRow s = Db.Query("SELECT IFNULL(SUM(Net),0) AS N, IFNULL(SUM(Remaining),0) AS R, IFNULL(SUM(Paid),0) AS P FROM Sales WHERE " + w, p).Rows[0];
+            return new CashParts
+            {
+                Sales = Db.D(s["N"]), Debt = Db.D(s["R"]), Paid = Db.D(s["P"]),
+                CustPay = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Payments WHERE PartyType='C' AND IFNULL(WriteOff,0)=0 AND " + w, p)),
+                Purchases = Db.D(Db.Scalar("SELECT IFNULL(SUM(PaidSYP),0) FROM Purchases WHERE " + w, p)),
+                SupPay = Db.D(Db.Scalar("SELECT IFNULL(SUM(CASE WHEN IFNULL(Currency,'SYP')='USD' THEN Amount*IFNULL(Rate,1) ELSE Amount END),0) FROM Payments WHERE PartyType='S' AND " + w, p)),
+                Expenses = Db.D(Db.Scalar("SELECT IFNULL(SUM(Amount),0) FROM Expenses WHERE IFNULL(PaidBy,0)=0 AND " + wDay, p)),   // ما دفعه شريك من جيبه لم يخرج من الصندوق
+                RefundOut = Db.D(Db.Scalar("SELECT IFNULL(SUM(RefundCash),0) FROM SaleReturns WHERE " + w, p)),
+                RefundIn = Db.D(Db.Scalar("SELECT IFNULL(SUM(CASE WHEN IFNULL(Currency,'SYP')='USD' THEN RefundCash*IFNULL(Rate,1) ELSE RefundCash END),0) FROM PurchaseReturns WHERE " + w, p)),
+                Partners = Partners.CashAfter(from),              // إيداعات الشركاء النقدية وسحوباتهم من الصندوق
+                Assets = ShopManager.Assets.CashAfter(from),      // شراء الأصول الثابتة من الصندوق (−) وثمن بيعها (+)
+            };
         }
 
         // ---------------- لقطة الاستلام ----------------

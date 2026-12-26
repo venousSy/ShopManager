@@ -408,6 +408,7 @@ namespace ShopManager
         readonly Button btnCommit;
         readonly bool canEdit, admin;
         MonthClose.Calc calc;
+        string safeText = "";
 
         public ClosingForm()
         {
@@ -431,7 +432,7 @@ namespace ShopManager
 
             var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, MinimumSize = new Size(0, 62), Padding = new Padding(8), BackColor = Color.FromArgb(235, 242, 250) };
             bar.Controls.Add(UI.Lbl("الشهر:")); bar.Controls.Add(txtLabel);
-            bar.Controls.Add(UI.Lbl("النقد المعدود بالليرة:")); bar.Controls.Add(txtCash);
+            bar.Controls.Add(UI.Lbl("النقد المعدود (الدرج + الخزنة) بالليرة:")); bar.Controls.Add(txtCash);
             bar.Controls.Add(UI.Lbl("وبالدولار:")); bar.Controls.Add(txtUsd);
             bar.Controls.Add(UI.Lbl("ملاحظة:")); bar.Controls.Add(txtNote);
             bar.Controls.Add(rbCover); bar.Controls.Add(rbCarry);
@@ -468,6 +469,8 @@ namespace ShopManager
             {
                 if (canEdit) { Partners.SyncExpenses(); Partners.SyncAssets(); }
                 calc = MonthClose.Preview(null, 0);
+                DailyCash.Safe(out double safeSyp, out double safeUsd);
+                safeText = DailyCash.SafeUsed ? DailyCash.Fmt(safeSyp, safeUsd) : "";
             }
             catch (Exception ex) { calc = null; Status(ex.Message, true); btnCommit.Enabled = false; }
             Fill();
@@ -500,6 +503,7 @@ namespace ShopManager
             if (c.F.Uncounted > 0) t.Rows.Add("بضاعة غير مجرودة (تقدير الاستلام)", S(c.F.Uncounted));
             if (c.F.Assets > 0) t.Rows.Add("الأصول الثابتة", S(c.F.Assets));
             t.Rows.Add("النقد المحسوب", S(c.CashComputed));
+            if (safeText != "") t.Rows.Add("   المسجّل بالخزنة منه (عدّها وأضِفها إلى الدرج)", safeText);
             if (counted)
             {
                 double d = c.CashCounted - c.CashComputed;

@@ -61,6 +61,7 @@ namespace ShopManager
             AddBtn(panel, "التقارير والأرباح  (F6)", Color.FromArgb(0, 110, 110), Perm.Profits, Keys.F6, () => Open(new ReportsForm()));
             AddBtn(panel, "تقارير الأداء", Color.FromArgb(30, 110, 150), Perm.Reports, Keys.None, () => Open(new PerformanceForm()));
             AddBtn(panel, "الإعدادات  (F7)", Color.FromArgb(80, 80, 80), Perm.Admin, Keys.F7, () => Open(new SettingsForm()));
+            AddBtn(panel, "الصندوق اليومي والخزنة", Color.FromArgb(20, 110, 60), Perm.Profits, Keys.None, () => Open(new DailyCashForm()));
             AddBtn(panel, "سجل الورديات", Color.FromArgb(100, 40, 90), Perm.Profits, Keys.None, () => Open(new ShiftsLogForm()));
             AddBtn(panel, "سجل التعديلات", Color.FromArgb(70, 70, 110), Perm.Audit, Keys.None, () => Open(new AuditLogForm()));
             bool sync = SyncConfig.Load().Enabled;
@@ -124,6 +125,7 @@ namespace ShopManager
                 // بعد الاستلام من الجهاز الآخر: يظهر فوراً ما باعه وكم الصافي والربح
                 if (Shift.JustReceived) { Shift.JustReceived = false; try { Open(new HandoverReportForm()); } catch (Exception ex) { UI.Warn(this, "تعذّر فتح تقرير الاستلام: " + ex.Message); } }
                 CheckStaleDebts();
+                AskOpening();
             };
             SetupTray();
 
@@ -221,6 +223,19 @@ namespace ShopManager
                 }
             }
             catch { }
+            RefreshHeader();
+        }
+
+        /// <summary>أول فتح للبرنامج بعد عدّ الليل: ما المتروك بالدرج، تأكيد أو كتابة الموجود. "لاحقاً" لا يوقف العمل.</summary>
+        void AskOpening()
+        {
+            if (Session.ReadOnly) return;
+            try
+            {
+                if (!DailyCash.NeedsOpening()) return;
+                using (var f = CashPairDialog.Opening()) f.ShowDialog(this);
+            }
+            catch (Exception ex) { UI.Warn(this, "تعذّر فتح نافذة افتتاح الصندوق: " + ex.Message); }
             RefreshHeader();
         }
 
@@ -372,6 +387,8 @@ namespace ShopManager
             try { if (Session.Can(Perm.Expenses)) recDue = Recurring.DueCount(); } catch { }
             string closeAlert = "";
             try { if (Session.CanOpen(Perm.Partners)) closeAlert = MonthClose.Alert(); } catch { }
+            string cashAlert = "";
+            try { cashAlert = DailyCash.Alert(); } catch { }
             lblToday.Text = (Session.User != null ? "المستخدم: " + Session.User.Name + "   |   " : "") +
                             (overLimit > 0 ? "⚠ ديون فوق الحد: " + overLimit + "   |   " : "") +
                             (expiring > 0 ? "⚠ صلاحية: " + expiring + " صنف   |   " : "") +
@@ -380,6 +397,7 @@ namespace ShopManager
                             (countAlert != "" ? "⚠ " + countAlert + "   |   " : "") +
                             (recDue > 0 ? "⚠ مصاريف دورية مستحقة: " + recDue + "   |   " : "") +
                             (closeAlert != "" ? "⚠ " + closeAlert + "   |   " : "") +
+                            (cashAlert != "" ? "⚠ " + cashAlert + "   |   " : "") +
                             (offers > 0 ? "عروض فعّالة الآن: " + offers + "   |   " : "") +"اليوم:  مبيعات " + sales.ToString(Money.Format) + " ل.س   |   فواتير " + count +
                             (Session.Can(Perm.Profits) ? "   |   ربح تقريبي " + (sales - cogs).ToString(Money.Format) + " ل.س" : "") +
                             "   |   سعر الصرف " + Db.Rate.ToString("0.##", CultureInfo.InvariantCulture);
