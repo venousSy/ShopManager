@@ -408,7 +408,7 @@ namespace ShopManager
         readonly Button btnCommit;
         readonly bool canEdit, admin;
         MonthClose.Calc calc;
-        string safeText = "";
+        string safeText = "", walletText = "";
 
         public ClosingForm()
         {
@@ -432,7 +432,7 @@ namespace ShopManager
 
             var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, MinimumSize = new Size(0, 62), Padding = new Padding(8), BackColor = Color.FromArgb(235, 242, 250) };
             bar.Controls.Add(UI.Lbl("الشهر:")); bar.Controls.Add(txtLabel);
-            bar.Controls.Add(UI.Lbl("النقد المعدود (الدرج + الخزنة) بالليرة:")); bar.Controls.Add(txtCash);
+            bar.Controls.Add(UI.Lbl("النقد المعدود (الدرج + الخزنة + المحافظ) بالليرة:")); bar.Controls.Add(txtCash);
             bar.Controls.Add(UI.Lbl("وبالدولار:")); bar.Controls.Add(txtUsd);
             bar.Controls.Add(UI.Lbl("ملاحظة:")); bar.Controls.Add(txtNote);
             bar.Controls.Add(rbCover); bar.Controls.Add(rbCarry);
@@ -471,6 +471,8 @@ namespace ShopManager
                 calc = MonthClose.Preview(null, 0);
                 DailyCash.Safe(out double safeSyp, out double safeUsd);
                 safeText = DailyCash.SafeUsed ? DailyCash.Fmt(safeSyp, safeUsd) : "";
+                DataRow last = DailyCash.Last();
+                walletText = DailyCash.Wallets(last) == "" ? "" : DailyCash.Wallets(last) + " (عدّ " + ValueGoods.When(Convert.ToString(last["At"])) + ")";
             }
             catch (Exception ex) { calc = null; Status(ex.Message, true); btnCommit.Enabled = false; }
             Fill();
@@ -504,6 +506,7 @@ namespace ShopManager
             if (c.F.Assets > 0) t.Rows.Add("الأصول الثابتة", S(c.F.Assets));
             t.Rows.Add("النقد المحسوب", S(c.CashComputed));
             if (safeText != "") t.Rows.Add("   المسجّل بالخزنة منه (عدّها وأضِفها إلى الدرج)", safeText);
+            if (walletText != "") t.Rows.Add("   أضِف أيضاً رصيد شام كاش وسيريتل كاش الآن (لا الوحدات: هي ضمن البضاعة)", "آخر عدّ: " + walletText);
             if (counted)
             {
                 double d = c.CashCounted - c.CashComputed;

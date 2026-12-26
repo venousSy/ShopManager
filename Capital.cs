@@ -144,9 +144,12 @@ namespace ShopManager
         /// المصاريف لها تاريخ بلا وقت: إن عُرف آخر رقم مصروف لحظة اللقطة (expMark) تُحسب ما بعده بالرقم،
         /// وإلا ما بعد يوم اللقطة (لقطات قديمة).
         /// </summary>
-        public static double CashFlows(string from, long? expMark = null) { return CashBreakdown(from, expMark).Net; }
+        public static double CashFlows(string from, long? expMark = null) { return CashBreakdown(from, expMark).Net - DailyCash.ConvertedAfter(from); }
 
-        /// <summary>بنود CashFlows كلٌّ وحده (يستعملها أيضاً الصندوق اليومي، فلا يختلف حسابه عن الإقفال الشهري).</summary>
+        /// <summary>
+        /// بنود CashFlows كلٌّ وحده (يستعملها أيضاً الصندوق اليومي، فلا يختلف حسابه عن الإقفال الشهري).
+        /// ليس فيها ما تحوّل من مصاري إلى وحدات بلا فاتورة: الصندوق اليومي هو الذي يكتشفه، ويبدأ كل يوم من المعدود فعلاً.
+        /// </summary>
         public static CashParts CashBreakdown(string from, long? expMark = null)
         {
             bool all = string.IsNullOrEmpty(from);

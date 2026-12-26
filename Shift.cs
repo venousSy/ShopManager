@@ -222,7 +222,7 @@ namespace ShopManager
             Audit.Event(cfg.Enabled ? "إغلاق الوردية وتسليم" : "إغلاق الوردية",
                 "بداية الوردية: " + r.Start + "، فواتير البيع: " + r.Invoices + "، صافي المبيعات: " + Audit.M(r.NetSales) +
                 "، المتوقع بالصندوق: " + Audit.M(r.ExpectedCash) +
-                (entry == null ? "، لم يُعَدّ الصندوق" : "، بالدرج: " + DailyCash.Fmt(entry.CountSyp, entry.CountUsd) + (plan.HasBase ? " (" + DailyCash.DiffText(plan.Diff(entry)) + ")" : "") +
+                (entry == null ? "، لم يُعَدّ الصندوق" : "، " + DailyCash.Describe(plan, entry) + (plan.HasBase ? " (" + DailyCash.DiffText(plan.Diff(entry)) + ")" : "") +
                     (entry.ToSafeSyp != 0 || entry.ToSafeUsd != 0 ? "، نُقل إلى الخزنة: " + DailyCash.Fmt(entry.ToSafeSyp, entry.ToSafeUsd) : "")),
                 "Shifts", null, cfg.Machine);
             if (!cfg.Enabled)

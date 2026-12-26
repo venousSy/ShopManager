@@ -822,6 +822,12 @@ namespace ShopManager
                  "Note TEXT, UserId INTEGER, Void INTEGER NOT NULL DEFAULT 0, VoidReason TEXT, VoidAt TEXT, VoidBy INTEGER)");
             Exec("CREATE TABLE IF NOT EXISTS SafeMoves(Id INTEGER PRIMARY KEY AUTOINCREMENT, At TEXT NOT NULL, Kind TEXT NOT NULL, Syp REAL NOT NULL DEFAULT 0, Usd REAL NOT NULL DEFAULT 0, " +
                  "Rate REAL, DayId INTEGER, Note TEXT, UserId INTEGER, Void INTEGER NOT NULL DEFAULT 0)");
+            // المحافظ (شام كاش بعملتيه، سيريتل كاش) والوحدات (بند الرصيد في البضاعة بالقيمة) تُعدّ مع الدرج. Units = NULL: عدّ أقدم من هذه الميزة أو بلا بند رصيد.
+            // UnitsRef = قيمة البند التي كتبها هذا العدّ (ValueCounts). Conv = مصاري صارت وحدات بلا فاتورة (+) أو العكس (−)، تُنقل بين النقد المحسوب والبند.
+            foreach (var col in new[] { "ShamSyp", "ShamUsd", "SyrSyp", "BaseShamSyp", "BaseShamUsd", "BaseShamRate", "BaseSyrSyp", "UnitsIn", "UnitsOut", "UnitsInMark", "UnitsOutMark", "Conv" })
+                AddCol("CashDays", col, "REAL NOT NULL DEFAULT 0");
+            AddCol("CashDays", "Units", "REAL"); AddCol("CashDays", "BaseUnits", "REAL");
+            AddCol("CashDays", "UnitsGroup", "INTEGER"); AddCol("CashDays", "UnitsRef", "INTEGER");
 
             // اختصارات فاتورة البيع (رصيد، بذر، عرق بلدي بأحجامه): أول تشغيل فقط
             QuickKeys.Seed();

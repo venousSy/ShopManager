@@ -28,7 +28,9 @@ namespace ShopManager
         public sealed class Flow
         {
             public double Purchases, PurchaseReturns, Sales, SaleReturns, SaleCost, ReturnCost, Losses;
-            public double NetPurchases { get { return Purchases - PurchaseReturns; } }
+            /// <summary>دخل بلا فاتورة مشتريات: اكتشفه عدّ الصندوق اليومي (وحدات عُبّئت من الدرج أو المحافظ). سالب = خرج.</summary>
+            public double Converted;
+            public double NetPurchases { get { return Purchases - PurchaseReturns + Converted; } }
             public double NetSales { get { return Sales - SaleReturns; } }
             /// <summary>ما خرج من البضاعة تقديراً (كلفة المبيعات المحفوظة + التالف المسجّل).</summary>
             public double OutCost { get { return SaleCost - ReturnCost + Losses; } }
@@ -68,8 +70,8 @@ namespace ShopManager
         public static string When(string at) { return "\u200E" + at.Substring(0, 16) + "\u200E"; }
 
         // ---------------- الحساب ----------------
-        /// <summary>حركة البند بعد from (غير شاملة) وحتى to (شاملة)، بعملة البند. الخصم على الفاتورة يُوزَّع على أسطرها.</summary>
-        public static Flow Flows(int groupId, string cur, string from, string to)
+        /// <summary>حركة البند بعد from (غير شاملة) وحتى to (شاملة)، بعملة البند. الخصم على الفاتورة يُوزَّع على أسطرها. exceptDay: دون عدّ صندوق يُستبدل.</summary>
+        public static Flow Flows(int groupId, string cur, string from, string to, long exceptDay = 0)
         {
             bool usd = cur == "USD";
             string nowRate = Db.Rate.ToString("R", Inv);
@@ -91,6 +93,7 @@ namespace ShopManager
                 SaleReturns = Q(Syp("i.Qty*i.UnitPrice", "h.Date"), rets, "h.Date"),
                 ReturnCost = Q(Syp("i.Qty*" + Sql.Cost("i"), "h.Date"), rets, "h.Date"),
                 Losses = Q(Syp("i.Qty*i.UnitCost", "i.Date"), "StockLosses i", "i.Date"),
+                Converted = Db.D(Db.Scalar("SELECT IFNULL(SUM(Conv" + (usd ? "/Rate" : "") + "),0) FROM CashDays WHERE Void=0 AND UnitsGroup=@p0 AND At>@p1 AND At<=@p2 AND Id<>@p3", groupId, from, to, exceptDay)),
             };
         }
 
@@ -100,27 +103,39 @@ namespace ShopManager
             string now = Now;
             foreach (DataRow g in Db.Query("SELECT Id + 0 AS Id, Name, Currency FROM ValueGroups WHERE Active=1 ORDER BY Id").Rows)
             {
-                var s = new State { Id = Convert.ToInt32(g["Id"]), Name = Convert.ToString(g["Name"]), Cur = Convert.ToString(g["Currency"]) };
+                State s = Load(g, now, 0, 0);
                 var names = new List<string>();
                 foreach (DataRow p in Db.Query("SELECT IFNULL(p.Name,'(صنف محذوف)') AS N FROM ValueGroupItems i LEFT JOIN Products p ON p.Id=i.ProductId WHERE i.ValueGroupId=@p0 ORDER BY i.Id", s.Id).Rows) names.Add(Convert.ToString(p["N"]));
                 s.Items = string.Join("، ", names);
-                DataRow last = Last(s.Id);
-                if (last != null)
-                {
-                    s.LastId = Convert.ToInt32(last["Id"]); s.LastAt = Convert.ToString(last["At"]); s.LastValue = Db.D(last["Value"]);
-                    s.F = Flows(s.Id, s.Cur, s.LastAt, now);
-                }
                 l.Add(s);
             }
             return l;
         }
 
+        static State Load(DataRow g, string to, long exceptCount, long exceptDay)
+        {
+            var s = new State { Id = Convert.ToInt32(g["Id"]), Name = Convert.ToString(g["Name"]), Cur = Convert.ToString(g["Currency"]) };
+            DataRow last = Last(s.Id, to, exceptCount);
+            if (last != null)
+            {
+                s.LastId = Convert.ToInt32(last["Id"]); s.LastAt = Convert.ToString(last["At"]); s.LastValue = Db.D(last["Value"]);
+                s.F = Flows(s.Id, s.Cur, s.LastAt, to, exceptDay);
+            }
+            return s;
+        }
+
+        /// <summary>البند كما كان لحظة to، دون قيمة وعدّ صندوق يُستبدلان (تصحيح العدّ).</summary>
+        internal static State StateAt(int groupId, string to, long exceptCount = 0, long exceptDay = 0)
+        {
+            return Load(Db.Query("SELECT Id + 0 AS Id, Name, Currency FROM ValueGroups WHERE Id=@p0", groupId).Rows[0], to, exceptCount, exceptDay);
+        }
+
         public static State Get(int groupId) { return All().Find(s => s.Id == groupId); }
 
         /// <summary>آخر تقدير سارٍ للبند، أو null.</summary>
-        static DataRow Last(int groupId)
+        static DataRow Last(int groupId, string to = "9999", long except = 0)
         {
-            var t = Db.Query("SELECT * FROM ValueCounts WHERE ValueGroupId=@p0 AND Void=0 ORDER BY At DESC, Id DESC LIMIT 1", groupId);
+            var t = Db.Query("SELECT * FROM ValueCounts WHERE ValueGroupId=@p0 AND Void=0 AND At<=@p1 AND Id<>@p2 ORDER BY At DESC, Id DESC LIMIT 1", groupId, to, except);
             return t.Rows.Count == 0 ? null : t.Rows[0];
         }
 
@@ -184,6 +199,8 @@ namespace ShopManager
                 "UNION ALL SELECT substr(h.Date,1,16), 'مرتجع بيع', IFNULL(i.Name,''), ROUND(i.Qty*i.UnitPrice,2) FROM SaleReturnItems i JOIN SaleReturns h ON h.Id=i.ReturnId" + W("h.Date") +
                 "UNION ALL SELECT substr(h.Date,1,16), 'مرتجع شراء', IFNULL(p.Name,''), ROUND(i.Qty*i.UnitCost" + syp + ",2) FROM PurchaseReturnItems i JOIN PurchaseReturns h ON h.Id=i.ReturnId LEFT JOIN Products p ON p.Id=i.ProductId" + W("h.Date") +
                 "UNION ALL SELECT substr(i.Date,1,16), 'تالف', IFNULL(i.Name,'') || ' (' || i.Reason || ')', ROUND(i.Qty*i.UnitCost,2) FROM StockLosses i" + W("i.Date") +
+                "UNION ALL SELECT substr(At,1,16), 'من عدّ الصندوق', CASE WHEN Conv>0 THEN 'تعبئة من المصاري بلا فاتورة' ELSE 'خرج مقابل مصاري بلا فاتورة' END, ROUND(ABS(Conv),2) " +
+                "FROM CashDays WHERE Void=0 AND Conv<>0 AND UnitsGroup=@p0 AND At>@p1 AND At<=@p2 " +
                 "ORDER BY 1 DESC, 2", groupId, from, to);
         }
         // ---------------- الكتابة ----------------
