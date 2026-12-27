@@ -37,7 +37,7 @@ namespace ShopManager
         public static string PendingName(string barcode) { return "صنف جديد ‎" + barcode; }
         static string KindOf(DataGridViewRow r) { return Convert.ToString(r.Cells["Kind"].Value) ?? ""; }
         static bool IsOpen(DataRow p) { return p.Table.Columns.Contains("OpenPrice") && Db.D(p["OpenPrice"]) == 1; }
-        class Draft { public List<object[]> Rows = new List<object[]>(); public string Party, Discount, Paid, InvNo; }
+        class Draft { public List<object[]> Rows = new List<object[]>(); public string Party, Discount, Paid, InvNo, Cur, Rate; public bool Keep; }
 
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -175,22 +175,22 @@ namespace ShopManager
             // (إن كُتب سعر آخر باليد يزول العرض عن السطر). فارغة للسطر العادي.
             foreach (var hidden in new[] { "ListPrice", "OfferId", "OfferPrice" })
             { grid.Columns.Add(hidden, hidden); grid.Columns[hidden].Visible = false; }
-            // المشتريات بالليرة: Usd = كلفة القطعة بالدولار كما ستُحفظ، وPUsd = كلفة الصنف الحالية بالدولار (فارغ إن لم يكن مسعّراً بالدولار)
+            // المشتريات: Other = سعر شراء القطعة بالعملة الأخرى (الفاتورة بالدولار: بالليرة، وبالليرة: بالدولار) بسعر صرف الفاتورة.
+            // PUsd = كلفة الصنف الحالية بالدولار (فارغ إن لم يكن مسعّراً بالدولار)
             grid.Columns.Add("PUsd", "PUsd"); grid.Columns["PUsd"].Visible = false;
-            grid.Columns.Add("Usd", "سعر القطعة $"); grid.Columns["Usd"].ReadOnly = true; grid.Columns["Usd"].FillWeight = 13; grid.Columns["Usd"].Visible = false;
-            grid.Columns["Usd"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
-            grid.Columns["Usd"].DefaultCellStyle.ForeColor = Color.FromArgb(0, 90, 60);
-            grid.Columns["Usd"].ToolTipText = "الصنف مسعّر بالدولار ويبقى كذلك: سعر القطعة في الفاتورة ÷ سعر الصرف المكتوب فوق.";
+            grid.Columns.Add("Other", ""); grid.Columns["Other"].ReadOnly = true; grid.Columns["Other"].FillWeight = 14; grid.Columns["Other"].Visible = !sale;
+            grid.Columns["Other"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            grid.Columns["Other"].DefaultCellStyle.ForeColor = Color.FromArgb(0, 90, 60);
             if (sale) grid.CellPainting += PaintOfferCell;
             grid.Columns["MarginPct"].DisplayIndex = grid.Columns["Prev"].DisplayIndex + 1;
             grid.Columns["Sell"].DisplayIndex = grid.Columns["MarginPct"].DisplayIndex + 1;
-            grid.Columns["Usd"].DisplayIndex = grid.Columns["Price"].DisplayIndex + 1;
+            grid.Columns["Other"].DisplayIndex = grid.Columns["Price"].DisplayIndex + 1;
             if (!sale)     // تسعة أعمدة: العنوان الطويل على سطرين بدل أن يُقصّ
             {
                 grid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.True;
                 grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
                 grid.ColumnHeadersHeight = 64;
-                foreach (var h in new[] { "Stock|المخزون\nالحالي", "Prev|سعر الشراء\nالسابق", "MarginPct|نسبة\nالربح %", "Sell|سعر المبيع\n(ل.س)", "Usd|سعر\nالقطعة $" })
+                foreach (var h in new[] { "Stock|المخزون\nالحالي", "Prev|سعر الشراء\nالسابق", "MarginPct|نسبة\nالربح %", "Sell|سعر المبيع\n(ل.س)" })
                     grid.Columns[h.Split('|')[0]].HeaderText = h.Split('|')[1];
             }
             grid.CellFormatting += (a, e) =>
@@ -310,16 +310,17 @@ namespace ShopManager
                 txtRate.Text = Db.Rate.ToString("0.##", Inv);
                 Action curChanged = () =>
                 {
-                    bool syp = cmbCur.Text == "SYP", used = !syp || chkKeepUsd.Checked;
+                    bool syp = cmbCur.Text == "SYP";
                     chkKeepUsd.Visible = syp;
-                    grid.Columns["Usd"].Visible = KeepUsd;
-                    txtRate.Enabled = used;
-                    txtRate.Text = used ? Db.Rate.ToString("0.##", Inv) : "1";
+                    txtRate.Enabled = !syp || chkKeepUsd.Checked;
+                    txtRate.Text = ProgramRate;
+                    grid.Columns["Other"].HeaderText = syp ? "سعر\nالقطعة $" : "سعر\nالقطعة ل.س";
+                    grid.Columns["Other"].ToolTipText = "سعر شراء القطعة الواحدة بسعر صرف هذه الفاتورة." + (syp ? " بالأخضر: الصنف مسعّر بالدولار ويبقى كذلك. بالرمادي: الصنف بالليرة، والدولار للعلم فقط." : "");
                     Recalc();          // سعر المبيع المتوقع يتبع عملة الفاتورة
                 };
                 cmbCur.SelectedIndexChanged += (a, b) => curChanged();
                 chkKeepUsd.CheckedChanged += (a, b) => curChanged();
-                txtRate.TextChanged += (a, b) => { if (KeepUsd) Recalc(); };     // عمود الدولار يتبع سعر الصرف المكتوب
+                txtRate.TextChanged += (a, b) => Recalc();     // عمود العملة الأخرى يتبع سعر الصرف المكتوب
                 cmbCur.SelectedIndex = 0;
                 txtInvNo.Width = 110;
                 txtInvNo.Margin = new Padding(4, 8, 4, 0);
@@ -333,7 +334,7 @@ namespace ShopManager
                 btnImport.Click += (a, b) => { ImportPurchaseCsv(); txtBarcode.Focus(); };
                 top.Controls.Add(btnImport);
                 top.Controls.Add(UI.Lbl("العملة:")); top.Controls.Add(cmbCur);
-                top.Controls.Add(UI.Lbl("سعر الصرف:")); top.Controls.Add(txtRate); top.Controls.Add(chkKeepUsd);
+                top.Controls.Add(UI.Lbl("سعر صرف الفاتورة:")); top.Controls.Add(txtRate); top.Controls.Add(chkKeepUsd);
                 top.Controls.Add(UI.Lbl("رقم فاتورة المورد:")); top.Controls.Add(txtInvNo);
             }
 
@@ -688,6 +689,12 @@ namespace ShopManager
             return cost.ToString("#,0", Inv);
         }
 
+        /// <summary>سعر في خانته: الدولار بأربع منازل، فلا تصير كلفة 1.217 عند الحفظ 1.22.</summary>
+        static string PriceText(double v, string cur) { return v.ToString(cur == "USD" ? "0.####" : "0.##", Inv); }
+        string InvoiceCur { get { return sale ? "SYP" : cmbCur.Text; } }
+
+        static string ProgramRate { get { return Db.Rate.ToString("0.##", Inv); } }
+
         /// <summary>فاتورة مشتريات بالليرة، والأصناف المسعّرة بالدولار تبقى بالدولار.</summary>
         bool KeepUsd { get { return !sale && cmbCur.Text == "SYP" && chkKeepUsd.Checked; } }
 
@@ -743,7 +750,7 @@ namespace ShopManager
                 {
                     double q = Db.Num(Convert.ToString(r.Cells["Qty"].Value));
                     r.Cells["Qty"].Value = (q + qty).ToString("0.##", Inv);
-                    if (cost >= 0) r.Cells["Price"].Value = cost.ToString("0.##", Inv);
+                    if (cost >= 0) r.Cells["Price"].Value = PriceText(cost, InvoiceCur);
                     ScrollTo(r.Index);
                     if (!sale && record) PriceAlert(r);
                     return;
@@ -754,8 +761,8 @@ namespace ShopManager
             // عرض فعّال الآن على الصنف: سعره بدل السعر العادي (من الذاكرة؛ إن لم يكن اليوم أي عرض فلا فحص أصلاً)
             Offers.Hit offer = sale && cost < 0 ? Offers.PriceFor(id) : null;
             if (offer != null) price = offer.Price;
-            int idx = grid.Rows.Add(id, Convert.ToString(p["Name"]), qty.ToString("0.##", Inv), price.ToString("0.##", Inv), "",
-                                    Db.D(p["Stock"]).ToString("0.##", Inv), sale ? "" : defPrice.ToString("0.##", Inv), "", "", sale ? CostSyp(p) : "");
+            int idx = grid.Rows.Add(id, Convert.ToString(p["Name"]), qty.ToString("0.##", Inv), PriceText(price, InvoiceCur), "",
+                                    Db.D(p["Stock"]).ToString("0.##", Inv), sale ? "" : PriceText(defPrice, InvoiceCur), "", "", sale ? CostSyp(p) : "");
             if (!sale) SetPricing(grid.Rows[idx], p);
             if (offer != null)
             {
@@ -792,8 +799,10 @@ namespace ShopManager
         /// </summary>
         void ShowPricing(DataGridViewRow r)
         {
-            double unitSyp = UnitSyp(r), usd = UnitUsd(r);
-            r.Cells["Usd"].Value = usd > 0 ? usd.ToString("0.###", Inv) : "";
+            double unitSyp = UnitSyp(r), usd = UnitUsd(r), unit = Db.Num(Convert.ToString(r.Cells["Price"].Value)) / PiecesOf(r), invRate = Db.Num(txtRate.Text);
+            bool syp = cmbCur.Text == "SYP";
+            r.Cells["Other"].Value = unit <= 0 || invRate <= 0 ? "" : syp ? (usd > 0 ? usd : unit / invRate).ToString("0.###", Inv) : (unit * invRate).ToString("#,0.##", Inv);
+            r.Cells["Other"].Style.ForeColor = syp && usd <= 0 ? Color.Gray : Color.Empty;
             string mode = Convert.ToString(r.Cells["SellMode"].Value);
             double pm, ps;
             if (!double.TryParse(Convert.ToString(r.Cells["PMargin"].Value), NumberStyles.Float, Inv, out pm)) pm = -1;   // -1 = سعر ثابت أو غير مسعّر
@@ -1370,6 +1379,7 @@ namespace ShopManager
                   "CASE WHEN pr.CostCurrency='USD' THEN IFNULL(pr.CostPrice,0) ELSE 0 END AS PUsd " +
                   "FROM PurchaseItems pi LEFT JOIN Products pr ON pr.Id=pi.ProductId WHERE pi.PurchaseId=@p0 ORDER BY pi.Id", editId);
 
+            string docCur = sale ? "SYP" : Convert.ToString(hr["Cur"]);
             busy = true;
             try
             {
@@ -1395,8 +1405,8 @@ namespace ShopManager
                         grid.Rows[pi].Cells["PUsd"].Value = Db.D(r["PUsd"]) > 0 ? Db.D(r["PUsd"]).ToString(Inv) : "";
                         continue;
                     }
-                    int ri = grid.Rows.Add(r["ProductId"] is DBNull ? 0 : r["ProductId"], Convert.ToString(r["Name"]), q.ToString("0.##", Inv), price.ToString("0.##", Inv), "",
-                                  kind == "" ? shownStock.ToString("0.##", Inv) : "—", sale ? "" : price.ToString("0.##", Inv),
+                    int ri = grid.Rows.Add(r["ProductId"] is DBNull ? 0 : r["ProductId"], Convert.ToString(r["Name"]), q.ToString("0.##", Inv), PriceText(price, docCur), "",
+                                  kind == "" ? shownStock.ToString("0.##", Inv) : "—", sale ? "" : PriceText(price, docCur),
                                   kind, kind == KindFree ? Db.D(r["Cost"]).ToString("0.##", Inv) : "",
                                   sale && kind != KindOpen && Db.D(r["Cost"]) > 0 ? Db.D(r["Cost"]).ToString("#,0", Inv) : "",   // كلفة وقت البيع
                                   // هدية محفوظة: سعرها الأصلي غير مخزّن، فيُعتمد سعر البيع الحالي إن أُلغيت الهدية
@@ -1456,7 +1466,7 @@ namespace ShopManager
         // ---------------- التراجع ----------------
         Draft TakeDraft()
         {
-            var d = new Draft { Party = cmbParty.Text, Discount = txtDiscount.Text, Paid = txtPaid.Text, InvNo = txtInvNo.Text };
+            var d = new Draft { Party = cmbParty.Text, Discount = txtDiscount.Text, Paid = txtPaid.Text, InvNo = txtInvNo.Text, Cur = cmbCur.Text, Rate = txtRate.Text, Keep = chkKeepUsd.Checked };
             foreach (DataGridViewRow r in grid.Rows)
             {
                 var v = new object[grid.Columns.Count];       // كل الأعمدة بترتيبها (ومنها المخفية)
@@ -1466,7 +1476,8 @@ namespace ShopManager
             return d;
         }
 
-        void RestoreDraft(Draft d)
+        /// <summary>whole: رجوع فاتورة كاملة (بعد حفظ أو مسح)، فترجع عملتها وسعر صرفها. التراجع عن سطر لا يمسّهما.</summary>
+        void RestoreDraft(Draft d, bool whole = false)
         {
             busy = true;
             try
@@ -1477,16 +1488,17 @@ namespace ShopManager
                 txtPaid.Text = d.Paid;
                 cmbParty.Text = d.Party;
                 if (!sale) txtInvNo.Text = d.InvNo;
+                if (!sale && whole) { cmbCur.SelectedItem = d.Cur; chkKeepUsd.Checked = d.Keep; txtRate.Text = d.Rate; }
             }
             finally { busy = false; }
             Recalc();
         }
 
-        void PushDraft(string what)
+        void PushDraft(string what, bool whole = false)
         {
             if (busy) return;
             Draft d = TakeDraft();
-            undo.Push(what, () => RestoreDraft(d));
+            undo.Push(what, () => RestoreDraft(d, whole));
         }
 
         void DoUndo()
@@ -1596,12 +1608,12 @@ namespace ShopManager
 
         void ClearForm(bool record = true)
         {
-            if (record && grid.Rows.Count > 0) PushDraft("مسح الفاتورة");
+            if (record && grid.Rows.Count > 0) PushDraft("مسح الفاتورة", true);
             grid.Rows.Clear();
             txtDiscount.Clear();
             txtPaid.Clear();
             cmbParty.Text = "";
-            if (!sale) txtInvNo.Clear();
+            if (!sale) { txtInvNo.Clear(); txtRate.Text = ProgramRate; }     // سعر الصرف المكتوب لتلك الفاتورة وحدها
             Recalc();
             Status("", false);
             txtBarcode.Focus();
@@ -1639,7 +1651,7 @@ namespace ShopManager
             {
                 Db.CancelInvoice(wasSale, id);
                 if (extraPayId > 0) Db.Exec("DELETE FROM Payments WHERE Id=@p0", extraPayId);
-                RestoreDraft(saved);
+                RestoreDraft(saved, true);
             });
             string msg = "تم حفظ " + (sale ? "فاتورة البيع" : "فاتورة المشتريات") + " رقم " + id;
             if (sale && Money.Pos(lastRemaining)) msg += " — وأُضيف المتبقي " + Money.F(lastRemaining) + " ل.س إلى ديون الزبون (يظهر في: الديون ← فواتير الدين)";
@@ -1647,6 +1659,14 @@ namespace ShopManager
             if (!sale && lastChanged > 0) msg += " — وتحدّث سعر الشراء وسعر البيع لـ " + lastChanged + " صنف في قائمة الأصناف";
             if (!sale && lastKeptUsd > 0) msg += " — وبقي " + lastKeptUsd + " صنف مسعّراً بالدولار";
             Status(msg, false);
+        }
+
+        /// <summary>رقم مكتوب بالليرة القديمة (14500) أو ناقص رقماً يخرّب مبالغ الفاتورة أو كلفة أصنافها: يُسأل عنه.</summary>
+        bool RateLooksRight(double r)
+        {
+            if (Math.Abs(r / Db.Rate - 1) <= 0.2 || UI.Confirm(this, "سعر الصرف المكتوب في الفاتورة " + Money.F(r) + " بعيد عن سعر البرنامج " + Money.F(Db.Rate) + ".\nبه يُحوَّل بين الليرة والدولار في هذه الفاتورة. هل هو صحيح؟")) return true;
+            txtRate.Focus(); txtRate.SelectAll();
+            return false;
         }
 
         bool Save()
@@ -1772,6 +1792,7 @@ namespace ShopManager
             {
                 prate = Db.Num(txtRate.Text);
                 if (prate <= 0) { UI.Warn(this, "اكتب سعر الصرف."); return false; }
+                if (!RateLooksRight(prate)) return false;
             }
             // فاتورة بالليرة: مبالغها كلها بالليرة (prate = 1)، وusdRate لكلفة الأصناف المسعّرة بالدولار فقط
             double usdRate = 0;
@@ -1781,10 +1802,7 @@ namespace ShopManager
                 bool any = false;
                 foreach (DataGridViewRow r in grid.Rows) any |= Convert.ToString(r.Cells["PUsd"].Value) != "" && Db.Num(Convert.ToString(r.Cells["Price"].Value)) > 0;
                 if (any && usdRate <= 0) { UI.Warn(this, "اكتب سعر الصرف: في الفاتورة أصناف مسعّرة بالدولار."); txtRate.Focus(); return false; }
-                // رقم مكتوب بالليرة القديمة (14500) أو ناقص رقماً يخرّب كلفة كل الأصناف
-                if (any && Math.Abs(usdRate / Db.Rate - 1) > 0.2 &&
-                    !UI.Confirm(this, "سعر الصرف المكتوب في الفاتورة " + Money.F(usdRate) + " بعيد عن سعر البرنامج " + Money.F(Db.Rate) + ".\nبه يُحسب سعر الشراء بالدولار. هل هو صحيح؟"))
-                { txtRate.Focus(); txtRate.SelectAll(); return false; }
+                if (any && !RateLooksRight(usdRate)) return false;
             }
             // الرصيد السابق للزبون قبل هذه الفاتورة (يُحفظ ويُطبع في الفاتورة)
             double prevToStore = 0;
