@@ -46,6 +46,8 @@ namespace ShopManager
         readonly ComboBox cmbParty = new ComboBox();
         readonly ComboBox cmbCur = new ComboBox();
         readonly TextBox txtRate = new TextBox();
+        // فاتورة بالليرة لأصناف مسعّرة بالدولار: عملة الفاتورة لا تغيّر عملة الصنف (انظر UnitUsd)
+        readonly CheckBox chkKeepUsd = new CheckBox { Text = "المسعّر بالدولار يبقى بالدولار", Checked = true, AutoSize = true, Margin = new Padding(8, 12, 8, 0) };
         readonly TextBox txtInvNo = new TextBox();
         readonly DataGridView grid = new DataGridView();
         readonly TextBox txtDiscount = new TextBox();
@@ -70,7 +72,7 @@ namespace ShopManager
         static string ExtraNote(long saleId) { return "مع فاتورة البيع رقم " + saleId; }
         readonly Label lblPrev = new Label();
         readonly Label lblDue = new Label();
-        int lastChanged;
+        int lastChanged, lastKeptUsd;
         readonly UndoStack undo = new UndoStack();
         Font giftFont;
 
@@ -173,9 +175,24 @@ namespace ShopManager
             // (إن كُتب سعر آخر باليد يزول العرض عن السطر). فارغة للسطر العادي.
             foreach (var hidden in new[] { "ListPrice", "OfferId", "OfferPrice" })
             { grid.Columns.Add(hidden, hidden); grid.Columns[hidden].Visible = false; }
+            // المشتريات بالليرة: Usd = كلفة القطعة بالدولار كما ستُحفظ، وPUsd = كلفة الصنف الحالية بالدولار (فارغ إن لم يكن مسعّراً بالدولار)
+            grid.Columns.Add("PUsd", "PUsd"); grid.Columns["PUsd"].Visible = false;
+            grid.Columns.Add("Usd", "سعر القطعة $"); grid.Columns["Usd"].ReadOnly = true; grid.Columns["Usd"].FillWeight = 13; grid.Columns["Usd"].Visible = false;
+            grid.Columns["Usd"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            grid.Columns["Usd"].DefaultCellStyle.ForeColor = Color.FromArgb(0, 90, 60);
+            grid.Columns["Usd"].ToolTipText = "الصنف مسعّر بالدولار ويبقى كذلك: سعر القطعة في الفاتورة ÷ سعر الصرف المكتوب فوق.";
             if (sale) grid.CellPainting += PaintOfferCell;
             grid.Columns["MarginPct"].DisplayIndex = grid.Columns["Prev"].DisplayIndex + 1;
             grid.Columns["Sell"].DisplayIndex = grid.Columns["MarginPct"].DisplayIndex + 1;
+            grid.Columns["Usd"].DisplayIndex = grid.Columns["Price"].DisplayIndex + 1;
+            if (!sale)     // تسعة أعمدة: العنوان الطويل على سطرين بدل أن يُقصّ
+            {
+                grid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.True;
+                grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+                grid.ColumnHeadersHeight = 64;
+                foreach (var h in new[] { "Stock|المخزون\nالحالي", "Prev|سعر الشراء\nالسابق", "MarginPct|نسبة\nالربح %", "Sell|سعر المبيع\n(ل.س)", "Usd|سعر\nالقطعة $" })
+                    grid.Columns[h.Split('|')[0]].HeaderText = h.Split('|')[1];
+            }
             grid.CellFormatting += (a, e) =>
             {
                 if (!sale || e.RowIndex < 0 || !IsGift(grid.Rows[e.RowIndex])) return;
@@ -291,13 +308,18 @@ namespace ShopManager
                 txtRate.Width = 70;
                 txtRate.Margin = new Padding(4, 8, 4, 0);
                 txtRate.Text = Db.Rate.ToString("0.##", Inv);
-                cmbCur.SelectedIndexChanged += (a, b) =>
+                Action curChanged = () =>
                 {
-                    bool usd = cmbCur.Text == "USD";
-                    txtRate.Enabled = usd;
-                    txtRate.Text = usd ? Db.Rate.ToString("0.##", Inv) : "1";
+                    bool syp = cmbCur.Text == "SYP", used = !syp || chkKeepUsd.Checked;
+                    chkKeepUsd.Visible = syp;
+                    grid.Columns["Usd"].Visible = KeepUsd;
+                    txtRate.Enabled = used;
+                    txtRate.Text = used ? Db.Rate.ToString("0.##", Inv) : "1";
                     Recalc();          // سعر المبيع المتوقع يتبع عملة الفاتورة
                 };
+                cmbCur.SelectedIndexChanged += (a, b) => curChanged();
+                chkKeepUsd.CheckedChanged += (a, b) => curChanged();
+                txtRate.TextChanged += (a, b) => { if (KeepUsd) Recalc(); };     // عمود الدولار يتبع سعر الصرف المكتوب
                 cmbCur.SelectedIndex = 0;
                 txtInvNo.Width = 110;
                 txtInvNo.Margin = new Padding(4, 8, 4, 0);
@@ -311,7 +333,7 @@ namespace ShopManager
                 btnImport.Click += (a, b) => { ImportPurchaseCsv(); txtBarcode.Focus(); };
                 top.Controls.Add(btnImport);
                 top.Controls.Add(UI.Lbl("العملة:")); top.Controls.Add(cmbCur);
-                top.Controls.Add(UI.Lbl("سعر الصرف:")); top.Controls.Add(txtRate);
+                top.Controls.Add(UI.Lbl("سعر الصرف:")); top.Controls.Add(txtRate); top.Controls.Add(chkKeepUsd);
                 top.Controls.Add(UI.Lbl("رقم فاتورة المورد:")); top.Controls.Add(txtInvNo);
             }
 
@@ -666,6 +688,30 @@ namespace ShopManager
             return cost.ToString("#,0", Inv);
         }
 
+        /// <summary>فاتورة مشتريات بالليرة، والأصناف المسعّرة بالدولار تبقى بالدولار.</summary>
+        bool KeepUsd { get { return !sale && cmbCur.Text == "SYP" && chkKeepUsd.Checked; } }
+
+        /// <summary>سعر الدولار الذي يُحوَّل به بين الفاتورة بالليرة والصنف بالدولار: المكتوب في الفاتورة (سعر المورد)، وإلا سعر البرنامج.</summary>
+        double UsdToInvoice { get { double r = KeepUsd ? Db.Num(txtRate.Text) : 0; return r > 0 ? r : Db.Rate; } }
+
+        /// <summary>كلفة القطعة بالدولار من سعرها بالليرة. السعر الذي لم يتغيّر يعيد الكلفة القديمة نفسها، فلا تتآكل بالتقريب.</summary>
+        static double UsdCost(double unitSyp, double oldUsd, double rate) { return Math.Abs(unitSyp - oldUsd * rate) < 0.006 ? oldUsd : Money.Cost(unitSyp / rate); }
+
+        /// <summary>كلفة قطعة السطر بالدولار كما ستُحفظ، أو 0 إن كان الصنف يأخذ عملة الفاتورة.</summary>
+        double UnitUsd(DataGridViewRow r)
+        {
+            double old = KeepUsd ? Db.Num(Convert.ToString(r.Cells["PUsd"].Value)) : 0, rate = Db.Num(txtRate.Text);
+            double unit = Db.Num(Convert.ToString(r.Cells["Price"].Value)) / PiecesOf(r);
+            return old > 0 && rate > 0 && unit > 0 ? UsdCost(unit, old, rate) : 0;
+        }
+
+        /// <summary>كلفة قطعة السطر بالليرة بسعر البرنامج: منها يُحسب سعر المبيع ونسبة الربح.</summary>
+        double UnitSyp(DataGridViewRow r)
+        {
+            double unit = Db.Num(Convert.ToString(r.Cells["Price"].Value)) / PiecesOf(r), usd = cmbCur.Text == "USD" ? unit : UnitUsd(r);
+            return usd > 0 ? usd * Db.Rate : unit;
+        }
+
         double PurchaseCost(DataRow p)
         {
             double cost = Db.D(p["CostPrice"]);
@@ -673,7 +719,7 @@ namespace ShopManager
             string cur = cmbCur.Text;
             double rate = Db.Num(txtRate.Text);
             if (pc == cur) return cost;
-            if (pc == "USD" && cur == "SYP") return cost * Db.Rate;
+            if (pc == "USD" && cur == "SYP") return cost * UsdToInvoice;
             if (pc == "SYP" && cur == "USD") return rate > 0 ? cost / rate : 0;
             return cost;
         }
@@ -733,6 +779,8 @@ namespace ShopManager
             {
                 r.Cells["PMargin"].Value = (p["Margin"] is DBNull ? -1 : Db.D(p["Margin"])).ToString(Inv);
                 r.Cells["PSell"].Value = Db.D(p["SellPrice"]).ToString(Inv);
+                // صنف بلا كلفة: عملته لا تعني شيئاً بعد، فيأخذ عملة الفاتورة
+                r.Cells["PUsd"].Value = Convert.ToString(p["CostCurrency"]) == "USD" && Db.D(p["CostPrice"]) > 0 ? Db.D(p["CostPrice"]).ToString(Inv) : "";
             }
             finally { busy = false; }
         }
@@ -744,8 +792,8 @@ namespace ShopManager
         /// </summary>
         void ShowPricing(DataGridViewRow r)
         {
-            double unitInv = Db.Num(Convert.ToString(r.Cells["Price"].Value)) / PiecesOf(r);
-            double unitSyp = cmbCur.Text == "USD" ? unitInv * Db.Rate : unitInv;
+            double unitSyp = UnitSyp(r), usd = UnitUsd(r);
+            r.Cells["Usd"].Value = usd > 0 ? usd.ToString("0.###", Inv) : "";
             string mode = Convert.ToString(r.Cells["SellMode"].Value);
             double pm, ps;
             if (!double.TryParse(Convert.ToString(r.Cells["PMargin"].Value), NumberStyles.Float, Inv, out pm)) pm = -1;   // -1 = سعر ثابت أو غير مسعّر
@@ -782,7 +830,7 @@ namespace ShopManager
         {
             string cur = cmbCur.Text;
             if (from == cur) return v;
-            if (from == "USD") return v * Db.Rate;
+            if (from == "USD") return v * UsdToInvoice;
             double rate = Db.Num(txtRate.Text);
             return rate > 0 ? v / rate : 0;
         }
@@ -793,7 +841,7 @@ namespace ShopManager
         /// </summary>
         bool AskPack(string barcode, DataRow link)
         {
-            using (var d = new PackDialog(barcode, link, cmbCur.Text))
+            using (var d = new PackDialog(barcode, link, cmbCur.Text, true, KeepUsd ? UsdToInvoice : 0))
             {
                 if (d.ShowDialog(this) != DialogResult.OK) { txtBarcode.Focus(); return link != null; }
                 if (d.IsSingleItem) return CreateNewProduct(barcode, "");
@@ -864,7 +912,7 @@ namespace ShopManager
             double margin = p["Margin"] is DBNull ? -1 : Db.D(p["Margin"]), sell = Db.D(p["SellPrice"]);
             bool fixedPrice = margin < 0 && sell > 0;
             if (margin < 0 && !fixedPrice) return;       // لم يُسعَّر بعد: يأخذ 15% عند الحفظ
-            double unitSyp = cmbCur.Text == "USD" ? unitInv * Db.Rate : unitInv;
+            double unitSyp = UnitSyp(r);
             double oldSyp = Db.D(p["CostPrice"]) * (Convert.ToString(p["CostCurrency"]) == "USD" ? Db.Rate : 1);
             bool changed = oldSyp > 0 && Math.Abs(unitSyp - oldSyp) > Math.Max(0.01, oldSyp * 0.001);
             double sellAfter = fixedPrice ? sell : Packs.Round5(unitSyp * (1 + margin));
@@ -1291,7 +1339,7 @@ namespace ShopManager
         {
             DataTable h = Db.Query(sale
                 ? "SELECT s.Id, IFNULL(c.Name,'') AS PName, s.Discount, s.Paid, IFNULL(s.PrevBalance,0) AS PrevBal FROM Sales s LEFT JOIN Customers c ON c.Id=s.CustomerId WHERE s.Id=@p0"
-                : "SELECT p.Id, IFNULL(s.Name,'') AS PName, p.Discount, p.Paid, IFNULL(p.Currency,'SYP') AS Cur, IFNULL(p.Rate,1) AS Rate, IFNULL(p.InvoiceNo,'') AS InvNo FROM Purchases p LEFT JOIN Suppliers s ON s.Id=p.SupplierId WHERE p.Id=@p0", editId);
+                : "SELECT p.Id, IFNULL(s.Name,'') AS PName, p.Discount, p.Paid, IFNULL(p.Currency,'SYP') AS Cur, IFNULL(p.Rate,1) AS Rate, IFNULL(p.UsdRate,0) AS UsdRate, IFNULL(p.InvoiceNo,'') AS InvNo FROM Purchases p LEFT JOIN Suppliers s ON s.Id=p.SupplierId WHERE p.Id=@p0", editId);
             if (h.Rows.Count == 0) { UI.Warn(this, "الفاتورة غير موجودة."); closeOnShow = true; return; }
             long retCount = Convert.ToInt64(Db.Scalar(sale ? "SELECT COUNT(*) FROM SaleReturns WHERE SaleId=@p0" : "SELECT COUNT(*) FROM PurchaseReturns WHERE PurchaseId=@p0", editId));
             if (retCount > 0)
@@ -1318,7 +1366,8 @@ namespace ShopManager
                   "IFNULL(si.Gift,0) AS Gift, IFNULL(p.SellPrice,0) AS SellNow, IFNULL(si.Barcode,'') AS Barcode, IFNULL(si.ListPrice,0) AS ListPrice, IFNULL(si.OfferId,0) AS OfferId " +
                   "FROM SaleItems si LEFT JOIN Products p ON p.Id=si.ProductId WHERE si.SaleId=@p0 ORDER BY si.Id"
                 : "SELECT pi.ProductId, IFNULL(pr.Name,'(صنف محذوف)') AS Name, pi.Qty, pi.UnitCost AS Price, IFNULL(pr.Stock,0) AS Stock, 0 AS Cost, '' AS Kind, " +
-                  "IFNULL(pi.PackBarcode,'') AS Pack, IFNULL(pi.PackPieces,0) AS Pieces, IFNULL(pr.Margin,-1) AS PMargin, IFNULL(pr.SellPrice,0) AS PSell " +
+                  "IFNULL(pi.PackBarcode,'') AS Pack, IFNULL(pi.PackPieces,0) AS Pieces, IFNULL(pr.Margin,-1) AS PMargin, IFNULL(pr.SellPrice,0) AS PSell, " +
+                  "CASE WHEN pr.CostCurrency='USD' THEN IFNULL(pr.CostPrice,0) ELSE 0 END AS PUsd " +
                   "FROM PurchaseItems pi LEFT JOIN Products pr ON pr.Id=pi.ProductId WHERE pi.PurchaseId=@p0 ORDER BY pi.Id", editId);
 
             busy = true;
@@ -1343,6 +1392,7 @@ namespace ShopManager
                         grid.Rows[pi].Cells["Pieces"].Value = pcs.ToString("0.##", Inv);
                         grid.Rows[pi].Cells["PMargin"].Value = Db.D(r["PMargin"]).ToString(Inv);
                         grid.Rows[pi].Cells["PSell"].Value = Db.D(r["PSell"]).ToString(Inv);
+                        grid.Rows[pi].Cells["PUsd"].Value = Db.D(r["PUsd"]) > 0 ? Db.D(r["PUsd"]).ToString(Inv) : "";
                         continue;
                     }
                     int ri = grid.Rows.Add(r["ProductId"] is DBNull ? 0 : r["ProductId"], Convert.ToString(r["Name"]), q.ToString("0.##", Inv), price.ToString("0.##", Inv), "",
@@ -1355,6 +1405,7 @@ namespace ShopManager
                     {
                         grid.Rows[ri].Cells["PMargin"].Value = Db.D(r["PMargin"]).ToString(Inv);
                         grid.Rows[ri].Cells["PSell"].Value = Db.D(r["PSell"]).ToString(Inv);
+                        grid.Rows[ri].Cells["PUsd"].Value = Db.D(r["PUsd"]) > 0 ? Db.D(r["PUsd"]).ToString(Inv) : "";
                     }
                     else if (kind == KindPending)
                     {
@@ -1372,7 +1423,9 @@ namespace ShopManager
                 if (!sale)
                 {
                     cmbCur.SelectedItem = Convert.ToString(hr["Cur"]);
-                    txtRate.Text = Db.D(hr["Rate"]).ToString("0.##", Inv);
+                    // بالليرة: السعر الذي حُوّلت به أصناف الدولار وقتها (فاتورة أقدم من هذه الميزة: سعر اليوم)
+                    if (cmbCur.Text == "USD") txtRate.Text = Db.D(hr["Rate"]).ToString("0.##", Inv);
+                    else if (Db.D(hr["UsdRate"]) > 0) txtRate.Text = Db.D(hr["UsdRate"]).ToString("0.##", Inv);
                     txtInvNo.Text = Convert.ToString(hr["InvNo"]);
                 }
                 cmbParty.Text = editPartyName;
@@ -1592,6 +1645,7 @@ namespace ShopManager
             if (sale && Money.Pos(lastRemaining)) msg += " — وأُضيف المتبقي " + Money.F(lastRemaining) + " ل.س إلى ديون الزبون (يظهر في: الديون ← فواتير الدين)";
             if (sale && lastExtra > 0) msg += " — وسُجّل " + Money.F(lastExtra) + " ل.س دفعةً في حساب الزبون";
             if (!sale && lastChanged > 0) msg += " — وتحدّث سعر الشراء وسعر البيع لـ " + lastChanged + " صنف في قائمة الأصناف";
+            if (!sale && lastKeptUsd > 0) msg += " — وبقي " + lastKeptUsd + " صنف مسعّراً بالدولار";
             Status(msg, false);
         }
 
@@ -1718,6 +1772,19 @@ namespace ShopManager
             {
                 prate = Db.Num(txtRate.Text);
                 if (prate <= 0) { UI.Warn(this, "اكتب سعر الصرف."); return false; }
+            }
+            // فاتورة بالليرة: مبالغها كلها بالليرة (prate = 1)، وusdRate لكلفة الأصناف المسعّرة بالدولار فقط
+            double usdRate = 0;
+            if (KeepUsd)
+            {
+                usdRate = Db.Num(txtRate.Text);
+                bool any = false;
+                foreach (DataGridViewRow r in grid.Rows) any |= Convert.ToString(r.Cells["PUsd"].Value) != "" && Db.Num(Convert.ToString(r.Cells["Price"].Value)) > 0;
+                if (any && usdRate <= 0) { UI.Warn(this, "اكتب سعر الصرف: في الفاتورة أصناف مسعّرة بالدولار."); txtRate.Focus(); return false; }
+                // رقم مكتوب بالليرة القديمة (14500) أو ناقص رقماً يخرّب كلفة كل الأصناف
+                if (any && Math.Abs(usdRate / Db.Rate - 1) > 0.2 &&
+                    !UI.Confirm(this, "سعر الصرف المكتوب في الفاتورة " + Money.F(usdRate) + " بعيد عن سعر البرنامج " + Money.F(Db.Rate) + ".\nبه يُحسب سعر الشراء بالدولار. هل هو صحيح؟"))
+                { txtRate.Focus(); txtRate.SelectAll(); return false; }
             }
             // الرصيد السابق للزبون قبل هذه الفاتورة (يُحفظ ويُطبع في الفاتورة)
             double prevToStore = 0;
@@ -1867,19 +1934,27 @@ namespace ShopManager
                             foreach (var oi in oldItems)
                                 Db.ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)-@p0 WHERE Id=@p1", oi[1], (int)oi[0]);
                             Audit.DeleteDocLines(c, tx, "PurchaseItems", "PurchaseId", editId);   // الفرق يُكتب بسطر «تعديل فاتورة مشتريات»
-                            Db.ExecTx(c, tx, "UPDATE Purchases SET SupplierId=@p0, InvoiceNo=@p1, Currency=@p2, Rate=@p3, Total=@p4, Discount=@p5, Net=@p6, Paid=@p7, Remaining=@p8, NetSYP=@p9, PaidSYP=@p10, RemainingSYP=@p11 WHERE Id=@p12",
-                                pid, txtInvNo.Text.Trim(), cur, prate, sub, disc, net, paid, rem, Money.R(net * prate), Money.R(paid * prate), Money.R(rem * prate), editId);
+                            Db.ExecTx(c, tx, "UPDATE Purchases SET SupplierId=@p0, InvoiceNo=@p1, Currency=@p2, Rate=@p3, Total=@p4, Discount=@p5, Net=@p6, Paid=@p7, Remaining=@p8, NetSYP=@p9, PaidSYP=@p10, RemainingSYP=@p11, UsdRate=@p13 WHERE Id=@p12",
+                                pid, txtInvNo.Text.Trim(), cur, prate, sub, disc, net, paid, rem, Money.R(net * prate), Money.R(paid * prate), Money.R(rem * prate), editId, usdRate > 0 ? (object)usdRate : null);
                             purId = editId;
                         }
                         else
                         {
-                            Db.ExecTx(c, tx, "INSERT INTO Purchases(Date,SupplierId,InvoiceNo,Currency,Rate,Total,Discount,Net,Paid,Remaining,NetSYP,PaidSYP,RemainingSYP) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10,@p11,@p12)",
-                                now, pid, txtInvNo.Text.Trim(), cur, prate, sub, disc, net, paid, rem, Money.R(net * prate), Money.R(paid * prate), Money.R(rem * prate));
+                            Db.ExecTx(c, tx, "INSERT INTO Purchases(Date,SupplierId,InvoiceNo,Currency,Rate,Total,Discount,Net,Paid,Remaining,NetSYP,PaidSYP,RemainingSYP,UsdRate) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10,@p11,@p12,@p13)",
+                                now, pid, txtInvNo.Text.Trim(), cur, prate, sub, disc, net, paid, rem, Money.R(net * prate), Money.R(paid * prate), Money.R(rem * prate), usdRate > 0 ? (object)usdRate : null);
                             purId = Db.LastId(c, tx);
                             tag.Rename(kind + purId);
                         }
+                        lastKeptUsd = 0;
                         foreach (var l in lines)
                         {
+                            // عملة الصنف وكلفته بعد الشراء: عملة الفاتورة، إلا المسعّر بالدولار في فاتورة بالليرة (سطر الفاتورة نفسه يبقى بالليرة)
+                            string itemCur = cur; double itemCost = l.Price;
+                            if (usdRate > 0 && l.Price > 0)
+                            {
+                                double old = Db.D(Db.ScalarTx(c, tx, "SELECT CostPrice FROM Products WHERE Id=@p0 AND CostCurrency='USD'", l.Id));
+                                if (old > 0) { itemCur = "USD"; itemCost = UsdCost(l.Price, old, usdRate); lastKeptUsd++; }
+                            }
                             Db.ExecTx(c, tx, "INSERT INTO PurchaseItems(PurchaseId,ProductId,Qty,UnitCost,PackBarcode,PackPieces) VALUES(@p0,@p1,@p2,@p3,@p4,@p5)",
                                 purId, l.Id, l.Qty, l.Price, l.Pack == "" ? null : l.Pack, l.Pack == "" ? null : (object)l.Pieces);
                             if (l.Pack != "" && l.PackPrice > 0)
@@ -1887,6 +1962,7 @@ namespace ShopManager
                                 // آخر سعر للعلبة يُحفظ بعملة رابطها (يظهر عند مسحها في المرة القادمة)
                                 string linkCur = Convert.ToString(Db.ScalarTx(c, tx, "SELECT Currency FROM PackBarcodes WHERE Barcode=@p0", l.Pack));
                                 double back = linkCur == cur || linkCur == "" ? l.PackPrice : (cur == "SYP" ? l.PackPrice / rate : l.PackPrice * prate);
+                                if (itemCur != cur) { linkCur = itemCur; back = itemCost * l.Pieces; }     // الصنف بقي بالدولار: وعلبته كذلك
                                 Db.ExecTx(c, tx, "UPDATE PackBarcodes SET PackCost=@p0, Currency=@p1 WHERE Barcode=@p2", Money.Cost(back), linkCur == "" ? cur : linkCur, l.Pack);
                             }
                             // نسبة ربح جديدة (من عمود النسبة أو تنبيه السعر): تُكتب قبل التحديث التالي فيُحسب سعر المبيع منها
@@ -1898,7 +1974,7 @@ namespace ShopManager
                                 "SellPrice=CASE WHEN @p1>0 AND IFNULL(Margin,-1)>=0 THEN ROUND(@p1*(1+Margin)*(CASE WHEN @p2='USD' THEN @p4 ELSE 1 END)/5.0)*5 " +
                                 "WHEN @p1>0 AND IFNULL(SellPrice,0)<=0 THEN ROUND(@p1*(1+@p5)*(CASE WHEN @p2='USD' THEN @p4 ELSE 1 END)/5.0)*5 ELSE SellPrice END, " +
                                 "Margin=CASE WHEN @p1>0 AND IFNULL(Margin,-1)<0 AND IFNULL(SellPrice,0)<=0 THEN @p5 ELSE Margin END WHERE Id=@p3",
-                                l.Qty, l.Price, cur, l.Id, rate, ProductsForm.DefaultProfitMargin);
+                                l.Qty, itemCost, itemCur, l.Id, rate, ProductsForm.DefaultProfitMargin);
                             // سطر بلا سعر شراء: النسبة الجديدة تُطبَّق على سعر الشراء المسجّل للصنف
                             if (l.SellMode == "m" && l.Price <= 0)
                                 Db.ExecTx(c, tx, "UPDATE Products SET SellPrice=ROUND(CostPrice*(1+Margin)*(CASE WHEN CostCurrency='USD' THEN @p0 ELSE 1 END)/5.0)*5 WHERE Id=@p1 AND IFNULL(CostPrice,0)>0", rate, l.Id);
@@ -1913,6 +1989,7 @@ namespace ShopManager
                             Audit.DiffField(d, "رقم فاتورة المورد", editHead.InvNo, txtInvNo.Text.Trim());
                             Audit.DiffField(d, "العملة", editHead.Cur, cur);
                             if (cur == "USD" || editHead.Cur == "USD") Audit.DiffMoney(d, "سعر الصرف", editHead.Rate, prate);
+                            if (usdRate > 0 && editHead.UsdRate > 0) Audit.DiffMoney(d, "سعر صرف الأصناف المسعّرة بالدولار", editHead.UsdRate, usdRate);
                             Audit.DiffMoney(d, "الخصم", editHead.Discount, disc);
                             Audit.DiffMoney(d, "الصافي", editHead.Net, net);
                             Audit.DiffMoney(d, "المدفوع", editHead.Paid, paid);
@@ -1943,7 +2020,7 @@ namespace ShopManager
         }
 
         // ---------------- سجل التعديلات: الفاتورة قبل التعديل ----------------
-        sealed class EditHead { public string Party = "", InvNo = "", Cur = ""; public double Discount, Net, Paid, Rate; }
+        sealed class EditHead { public string Party = "", InvNo = "", Cur = ""; public double Discount, Net, Paid, Rate, UsdRate; }
 
         /// <summary>مفتاح السطر: الصنف نفسه يُجمع (والهدية منفصلة)، والبند غير المسجّل باسمه.</summary>
         static Audit.DocLine DocLine(long productId, string name, double qty, double price, bool gift)
@@ -1965,14 +2042,14 @@ namespace ShopManager
             using (var rd = cmd.ExecuteReader())
                 while (rd.Read()) before.Add(DocLine(Convert.ToInt64(rd[0]), Convert.ToString(rd[1]), Db.D(rd[2]), Db.D(rd[3]), Db.D(rd[4]) == 1));
             string qh = sale
-                ? "SELECT IFNULL(c.Name,''), s.Discount, s.Net, s.Paid, '', '', 1 FROM Sales s LEFT JOIN Customers c ON c.Id=s.CustomerId WHERE s.Id=@p0"
-                : "SELECT IFNULL(s.Name,''), p.Discount, p.Net, p.Paid, IFNULL(p.InvoiceNo,''), IFNULL(p.Currency,'SYP'), IFNULL(p.Rate,1) FROM Purchases p LEFT JOIN Suppliers s ON s.Id=p.SupplierId WHERE p.Id=@p0";
+                ? "SELECT IFNULL(c.Name,''), s.Discount, s.Net, s.Paid, '', '', 1, 0 FROM Sales s LEFT JOIN Customers c ON c.Id=s.CustomerId WHERE s.Id=@p0"
+                : "SELECT IFNULL(s.Name,''), p.Discount, p.Net, p.Paid, IFNULL(p.InvoiceNo,''), IFNULL(p.Currency,'SYP'), IFNULL(p.Rate,1), IFNULL(p.UsdRate,0) FROM Purchases p LEFT JOIN Suppliers s ON s.Id=p.SupplierId WHERE p.Id=@p0";
             using (var cmd = Db.Cmd(c, qh, new object[] { editId }, tx))
             using (var rd = cmd.ExecuteReader())
                 if (rd.Read())
                 {
                     head.Party = Convert.ToString(rd[0]); head.Discount = Db.D(rd[1]); head.Net = Db.D(rd[2]); head.Paid = Db.D(rd[3]);
-                    head.InvNo = Convert.ToString(rd[4]); head.Cur = Convert.ToString(rd[5]); head.Rate = Db.D(rd[6]);
+                    head.InvNo = Convert.ToString(rd[4]); head.Cur = Convert.ToString(rd[5]); head.Rate = Db.D(rd[6]); head.UsdRate = Db.D(rd[7]);
                 }
             if (sale && editExtraPayId > 0)
                 head.Paid += Db.D(Db.ScalarTx(c, tx, "SELECT IFNULL(Amount,0) FROM Payments WHERE Id=@p0", editExtraPayId));

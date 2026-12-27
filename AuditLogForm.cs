@@ -493,7 +493,7 @@ namespace ShopManager
             { "Note", "البيان" }, { "Date", "التاريخ" }, { "CustomerId", "الزبون" }, { "SupplierId", "المورد" }, { "Total", "المجموع" }, { "Discount", "الخصم" },
             { "Net", "الصافي" }, { "Paid", "المدفوع" }, { "Remaining", "المتبقي" }, { "PrevBalance", "الرصيد السابق" }, { "SaleId", "الفاتورة" }, { "PurchaseId", "الفاتورة" },
             { "ProductId", "الصنف" }, { "Qty", "الكمية" }, { "UnitPrice", "السعر" }, { "UnitCost", "الكلفة" }, { "Gift", "هدية" }, { "InvoiceNo", "رقم فاتورة المورد" },
-            { "Currency", "العملة" }, { "Rate", "سعر الصرف" }, { "NetSYP", "الصافي بالليرة" }, { "PaidSYP", "المدفوع بالليرة" }, { "RemainingSYP", "المتبقي بالليرة" },
+            { "Currency", "العملة" }, { "Rate", "سعر الصرف" }, { "UsdRate", "سعر صرف الأصناف المسعّرة بالدولار" }, { "NetSYP", "الصافي بالليرة" }, { "PaidSYP", "المدفوع بالليرة" }, { "RemainingSYP", "المتبقي بالليرة" },
             { "PartyType", "نوع الجهة" }, { "PartyId", "الجهة" }, { "Amount", "المبلغ" }, { "Description", "البيان" }, { "ReturnId", "المرتجع" },
             { "DebtReduction", "من الدين" }, { "RefundCash", "نقداً" }, { "Perms", "الصلاحيات" }, { "Active", "فعّال" }, { "PinHash", "رمز الدخول" },
             { "Machine", "الجهاز" }, { "StartAt", "بداية الوردية" }, { "EndAt", "نهاية الوردية" }, { "Invoices", "عدد الفواتير" }, { "NetSales", "صافي المبيعات" },

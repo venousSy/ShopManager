@@ -829,6 +829,9 @@ namespace ShopManager
             AddCol("CashDays", "ECash", "REAL"); AddCol("CashDays", "BaseECash", "REAL");
             AddCol("CashDays", "ECashGroup", "INTEGER"); AddCol("CashDays", "ECashRef", "INTEGER");
 
+            // فاتورة مشتريات بالليرة فيها أصناف مسعّرة بالدولار: سعر الصرف الذي حُسبت به كلفتها. Rate يبقى 1 لأن مبالغ الفاتورة بالليرة.
+            AddCol("Purchases", "UsdRate", "REAL");
+
             // اختصارات فاتورة البيع (رصيد، بذر، عرق بلدي بأحجامه): أول تشغيل فقط
             QuickKeys.Seed();
 

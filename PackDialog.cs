@@ -75,6 +75,7 @@ namespace ShopManager
         readonly string barcode;
         readonly bool askBoxes;
         readonly bool isNew;
+        readonly double sypRate;
         readonly TextBox txtUnit = new TextBox();
         readonly Label lblUnit = new Label { AutoSize = false, Height = 46 };
         readonly TextBox txtPieces = new TextBox();
@@ -88,8 +89,10 @@ namespace ShopManager
         /// <param name="link">رابط محفوظ (Packs.Find) أو null لعلبة جديدة.</param>
         /// <param name="defaultCur">عملة فاتورة المشتريات (للعلبة الجديدة).</param>
         /// <param name="askBoxes">false في قائمة الروابط (تعديل الرابط فقط).</param>
-        public PackDialog(string barcode, DataRow link, string defaultCur, bool askBoxes = true)
+        /// <param name="sypRate">فاتورة بالليرة تُبقي المسعّر بالدولار: سعر صرفها. سعر العلبة يُعرض ويُكتب بالليرة كما في الفاتورة، ويُحفظ بالدولار. 0 = لا.</param>
+        public PackDialog(string barcode, DataRow link, string defaultCur, bool askBoxes = true, double sypRate = 0)
         {
+            this.sypRate = sypRate;
             this.barcode = barcode.Trim();
             this.askBoxes = askBoxes;
             isNew = link == null;
@@ -172,8 +175,10 @@ namespace ShopManager
                 SetProduct(Convert.ToInt32(link["ProductId"]));
                 txtPieces.Text = Db.D(link["Pieces"]).ToString("0.##", Inv);
                 double pc = Db.D(link["PackCost"]);
+                bool usd = Convert.ToString(link["Currency"]) == "USD";
+                if (usd && UsdInSyp) { usd = false; pc = Math.Round(pc * sypRate, 2); }
                 txtPrice.Text = pc > 0 ? pc.ToString("0.###", Inv) : "";
-                cmbCur.SelectedItem = Convert.ToString(link["Currency"]) == "USD" ? "USD" : "SYP";
+                cmbCur.SelectedItem = usd ? "USD" : "SYP";
             }
             else cmbCur.SelectedItem = defaultCur == "USD" ? "USD" : "SYP";
             if (cmbCur.SelectedIndex < 0) cmbCur.SelectedIndex = 0;
@@ -202,6 +207,9 @@ namespace ShopManager
             }
             return base.ProcessCmdKey(ref msg, keyData);
         }
+
+        /// <summary>صنف مسعّر بالدولار يُشترى بفاتورة بالليرة.</summary>
+        bool UsdInSyp { get { return sypRate > 0 && unitCur == "USD" && unitCost > 0; } }
 
         bool ProductIdIsNewPack { get { return isNew && askBoxes; } }
 
@@ -301,8 +309,8 @@ namespace ShopManager
             double pieces = Pieces, price = PackPrice;
             if (pieces <= 0 || price <= 0) { lblCalc.ForeColor = Color.DimGray; lblCalc.Text = "اكتب عدد القطع وسعر العلبة: يُقسم السعر على القطع تلقائياً."; return; }
             double unit = price / pieces;
-            double unitSyp = Packs.Convert(unit, Currency, "SYP", Db.Rate);
-            string s = "سعر شراء القطعة: " + Packs.Money(unit, Currency) + (Currency == "USD" ? "  (≈ " + unitSyp.ToString(Money.Format) + " ل.س)" : "");
+            double unitSyp = UsdInSyp && Currency == "SYP" ? unit / sypRate * Db.Rate : Packs.Convert(unit, Currency, "SYP", Db.Rate);
+            string s = "سعر شراء القطعة: " + Packs.Money(unit, Currency) + (Currency == "USD" ? "  (≈ " + unitSyp.ToString(Money.Format) + " ل.س)" : UsdInSyp ? "  (= " + Packs.Money(unit / sypRate, "USD") + " ويبقى بالدولار)" : "");
             lblCalc.ForeColor = Color.Navy;
             if (ProductId > 0 && unitSell > 0)
             {
@@ -321,7 +329,8 @@ namespace ShopManager
             if (Pieces <= 0) { UI.Warn(this, "اكتب عدد القطع في العلبة."); txtPieces.Focus(); return; }
             if (PackPrice < 0) { UI.Warn(this, "سعر العلبة غير صحيح."); txtPrice.Focus(); return; }
             if (askBoxes && Boxes <= 0) { UI.Warn(this, "اكتب عدد العلب."); txtBoxes.Focus(); return; }
-            try { Packs.Save(barcode, ProductId, Pieces, PackPrice, Currency); }
+            bool toUsd = UsdInSyp && Currency == "SYP";
+            try { Packs.Save(barcode, ProductId, Pieces, toUsd ? Money.Cost(PackPrice / sypRate) : PackPrice, toUsd ? "USD" : Currency); }
             catch (Exception ex) { UI.Warn(this, "تعذّر حفظ رابط العلبة: " + ex.Message); return; }
             DialogResult = DialogResult.OK;
         }
