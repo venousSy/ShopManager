@@ -828,6 +828,9 @@ namespace ShopManager
                 AddCol("CashDays", col, "REAL NOT NULL DEFAULT 0");
             AddCol("CashDays", "ECash", "REAL"); AddCol("CashDays", "BaseECash", "REAL");
             AddCol("CashDays", "ECashGroup", "INTEGER"); AddCol("CashDays", "ECashRef", "INTEGER");
+            // الإقفال الشهري يعدّهما أيضاً: المكتوب في Closings، وقيمة البند التي كتبها (ECashRef)، والتحويل الذي اكتشفه مع القيمة نفسها. NULL: إقفال بلا بند رصيد.
+            AddCol("Closings", "ShamSyp", "REAL"); AddCol("Closings", "SyrSyp", "REAL"); AddCol("Closings", "ECashRef", "INTEGER");
+            AddCol("ValueCounts", "Conv", "REAL NOT NULL DEFAULT 0");
 
             // فاتورة مشتريات بالليرة فيها أصناف مسعّرة بالدولار: سعر الصرف الذي حُسبت به كلفتها. Rate يبقى 1 لأن مبالغ الفاتورة بالليرة.
             AddCol("Purchases", "UsdRate", "REAL");

@@ -13,7 +13,7 @@ namespace ShopManager
     /// المقارنة بالمجموع: تعبئة الرصيد من الدرج، أو دفعة زبون على شام كاش، لا تحتاج تسجيلاً ولا تظهر نقصاً.
     /// كل مبلغ يُكتب ويُحفظ بعملتيه منفصلتين (ليرة ودولار). المقارنة بالمجموع بالليرة: الفاتورة لا تقول بأي عملة دُفعت،
     /// وفرق سعر الدولار يظهر بنداً وحده فلا يُحسب نقصاً.
-    /// فرق النقد للمراقبة: لا يدخل في رأس المال ولا الربح. الإقفال الشهري يأخذ النقد المعدود وقته (الدرج + الخزنة).
+    /// فرق النقد للمراقبة: لا يدخل في رأس المال ولا الربح. الإقفال الشهري يأخذ المعدود وقته (الدرج + الخزنة، وشام كاش وسيريتل كاش).
     /// أما الرصيد المعدود فيُكتب قيمةً لبند الرصيد (كما لو كُتبت من شاشة بضاعة بالقيمة)، فتدخل في رأس المال.
     /// CashDays وSafeMoves لا تُحذف؛ تُلغى فقط (Void).
     /// </summary>
@@ -83,11 +83,7 @@ namespace ShopManager
             public double DiffECash(Entry e) { return HasBase && HasECash ? Money.R(e.ECash - ExpectedECash) : 0; }
 
             /// <summary>نقد صار رصيداً بلا فاتورة (+) أو العكس (−): نقصَ أحدهما وزاد الآخر، والمشترك بينهما تحويل لا ربح ولا نقص.</summary>
-            public double Converted(Entry e)
-            {
-                double m = DiffMoney(e), u = DiffECash(e);
-                return m * u < 0 ? Money.R(Math.Sign(u) * Math.Min(Math.Abs(m), Math.Abs(u))) : 0;
-            }
+            public double Converted(Entry e) { return DailyCash.Converted(DiffMoney(e), DiffECash(e)); }
         }
 
         // ---------------- القراءة ----------------
@@ -105,11 +101,23 @@ namespace ShopManager
             syp = Money.R(Db.D(r["S"])); usd = Money.R(Db.D(r["U"]));
         }
 
-        /// <summary>ما تحوّل من نقد إلى رصيد بلا فاتورة بعد لحظة ("" = منذ البداية): يُطرح من النقد المحسوب لأنه صار في قيمة بند الرصيد.</summary>
-        public static double ConvertedAfter(string from) { return Db.D(Db.Scalar("SELECT IFNULL(SUM(Conv),0) FROM CashDays WHERE Void=0 AND At>@p0", from ?? "")); }
+        /// <summary>
+        /// ما تحوّل من نقد إلى رصيد بلا فاتورة بعد لحظة ("" = منذ البداية): يُطرح من النقد المحسوب لأنه صار في قيمة بند الرصيد.
+        /// يكتشفه العدّ اليومي (CashDays) أو الإقفال الشهري (ValueCounts)، ولا يُكتب في الاثنين معاً.
+        /// </summary>
+        public static double ConvertedAfter(string from)
+        {
+            return Db.D(Db.Scalar("SELECT IFNULL((SELECT SUM(Conv) FROM CashDays WHERE Void=0 AND At>@p0),0) + IFNULL((SELECT SUM(Conv) FROM ValueCounts WHERE Void=0 AND At>@p0),0)", from ?? ""));
+        }
+
+        /// <summary>نقص في أحدهما وزيادة في الآخر: المشترك بينهما تحويل لا ربح ولا نقص. + نقد صار رصيداً، − العكس.</summary>
+        public static double Converted(double cashDiff, double ecashDiff)
+        {
+            return cashDiff * ecashDiff < 0 ? Money.R(Math.Sign(ecashDiff) * Math.Min(Math.Abs(cashDiff), Math.Abs(ecashDiff))) : 0;
+        }
 
         /// <summary>بند الرصيد في البضاعة بالقيمة (فيه الصنف «رصيد / وحدات»)، أو 0.</summary>
-        static int FindECashGroup()
+        internal static int FindECashGroup()
         {
             return Convert.ToInt32(Db.Scalar("SELECT g.Id FROM ValueGroups g WHERE g.Active=1 AND (g.Name LIKE '%رصيد%' OR EXISTS (SELECT 1 FROM ValueGroupItems i JOIN Products p ON p.Id=i.ProductId " +
                                              "WHERE i.ValueGroupId=g.Id AND p.Name LIKE '%رصيد%')) ORDER BY g.Id LIMIT 1") ?? 0);

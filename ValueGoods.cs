@@ -93,7 +93,8 @@ namespace ShopManager
                 SaleReturns = Q(Syp("i.Qty*i.UnitPrice", "h.Date"), rets, "h.Date"),
                 ReturnCost = Q(Syp("i.Qty*" + Sql.Cost("i"), "h.Date"), rets, "h.Date"),
                 Losses = Q(Syp("i.Qty*i.UnitCost", "i.Date"), "StockLosses i", "i.Date"),
-                Converted = Db.D(Db.Scalar("SELECT IFNULL(SUM(Conv" + (usd ? "/Rate" : "") + "),0) FROM CashDays WHERE Void=0 AND ECashGroup=@p0 AND At>@p1 AND At<=@p2 AND Id<>@p3", groupId, from, to, exceptDay)),
+                Converted = Db.D(Db.Scalar("SELECT IFNULL(SUM(Conv" + (usd ? "/Rate" : "") + "),0) FROM CashDays WHERE Void=0 AND ECashGroup=@p0 AND At>@p1 AND At<=@p2 AND Id<>@p3", groupId, from, to, exceptDay))
+                          + Db.D(Db.Scalar("SELECT IFNULL(SUM(Conv" + (usd ? "/Rate" : "") + "),0) FROM ValueCounts WHERE Void=0 AND ValueGroupId=@p0 AND At>@p1 AND At<=@p2", groupId, from, to)),     // من الإقفال الشهري
             };
         }
 
@@ -145,11 +146,11 @@ namespace ShopManager
             return Convert.ToInt32(Db.Scalar("SELECT ValueGroupId FROM ValueGroupItems WHERE ProductId=@p0", productId) ?? 0);
         }
 
-        /// <summary>البنود التي لم تُكتب قيمتها منذ لحظة ("" = لم تُكتب قط)، بأسماء مفصولة بفاصلة، أو "".</summary>
-        public static string NotValuedSince(string at)
+        /// <summary>البنود التي لم تُكتب قيمتها منذ لحظة ("" = لم تُكتب قط)، بأسماء مفصولة بفاصلة، أو "". except: دون بند (رقمه).</summary>
+        public static string NotValuedSince(string at, int except = 0)
         {
             var l = new List<string>();
-            foreach (DataRow g in Db.Query("SELECT Name, (SELECT MAX(At) FROM ValueCounts c WHERE c.ValueGroupId=g.Id AND c.Void=0) AS A FROM ValueGroups g WHERE Active=1 ORDER BY Id").Rows)
+            foreach (DataRow g in Db.Query("SELECT Name, (SELECT MAX(At) FROM ValueCounts c WHERE c.ValueGroupId=g.Id AND c.Void=0) AS A FROM ValueGroups g WHERE Active=1 AND Id<>@p0 ORDER BY Id", except).Rows)
                 if (g["A"] is DBNull || string.CompareOrdinal(Convert.ToString(g["A"]), at) < 0) l.Add(Convert.ToString(g["Name"]));
             return string.Join("، ", l);
         }
@@ -201,6 +202,8 @@ namespace ShopManager
                 "UNION ALL SELECT substr(i.Date,1,16), 'تالف', IFNULL(i.Name,'') || ' (' || i.Reason || ')', ROUND(i.Qty*i.UnitCost,2) FROM StockLosses i" + W("i.Date") +
                 "UNION ALL SELECT substr(At,1,16), 'من عدّ الصندوق', CASE WHEN Conv>0 THEN 'دخل بدل نقد بلا فاتورة' ELSE 'خرج بدل نقد بلا فاتورة' END, ROUND(ABS(Conv),2) " +
                 "FROM CashDays WHERE Void=0 AND Conv<>0 AND ECashGroup=@p0 AND At>@p1 AND At<=@p2 " +
+                "UNION ALL SELECT substr(At,1,16), 'من الإقفال الشهري', CASE WHEN Conv>0 THEN 'دخل بدل نقد بلا فاتورة' ELSE 'خرج بدل نقد بلا فاتورة' END, ROUND(ABS(Conv),2) " +
+                "FROM ValueCounts WHERE Void=0 AND Conv<>0 AND ValueGroupId=@p0 AND At>@p1 AND At<=@p2 " +
                 "ORDER BY 1 DESC, 2", groupId, from, to);
         }
         // ---------------- الكتابة ----------------

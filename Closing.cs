@@ -12,6 +12,8 @@ namespace ShopManager
     /// الإقفال الشهري (قرارات الشركاء 2026-12-20/21):
     ///   الربح = نموّ رأس المال بالدولار بين لقطتين + السحوبات − الإيداعات (إيداع رأس مال، مصروف من الجيب، تغطية خسارة).
     ///   النقد يُعَدّ إجبارياً، ويصير نقد اللقطة (النقص أو الزيادة داخلان في الربح).
+    ///   شام كاش وسيريتل كاش يُعدّان إجبارياً أيضاً (قرار 2027-01-01): مجموعهما يُكتب قيمةً لبند الرصيد (ValueGoods) لحظة الإقفال، ومنها يبدأ الشهر التالي.
+    ///   ما نقص من النقد وزاد في الرصيد (زبون دفع على شام كاش، تعبئة بلا فاتورة) تحويل: لا نقص ولا ربح، كما في الصندوق اليومي.
     ///   خسارة مرحّلة من إقفال سابق تُخصم أولاً. الموجب يوزَّع بنسب الشركاء (share).
     ///   السالب: إما يُغطّى الآن (loss_share من رصيد كل شريك) أو يُرحَّل للشهر التالي.
     ///   الأصول المشتراة من الصندوق: قيمتها تنتقل من أرباح كل شريك إلى رأس ماله بنسبته (reinvest).
@@ -45,6 +47,37 @@ namespace ShopManager
             public bool Counted;                  // كُتب النقد المعدود
             public double CashSyp, CashUsd;       // المعدود
             public double CashComputed, CashCounted;
+
+            public ValueGoods.State ECash;        // بند الرصيد (شام كاش + سيريتل كاش)، أو null: لا بند، أو لم تُكتب قيمته قط
+            public double ECashBook;              // قيمته المحسوبة، الداخلة في F.StockValue
+            public double? ShamSyp, SyrSyp;       // المكتوب، null: لم يُكتب بعد
+            public string ByValueText = "";       // البضاعة بالقيمة دون الرصيد (له سطره)
+            public double CountDiffBefore;        // P.CountDiff قبل فرق الرصيد المكتوب الآن
+            public bool HasECash { get { return ECash != null; } }
+            public bool ECashCounted { get { return HasECash && ShamSyp.HasValue && SyrSyp.HasValue; } }
+            /// <summary>الرصيد في رأس المال: المعدود، وقبل كتابته المحسوب.</summary>
+            public double ECashValue { get { return ECashCounted ? Money.R(ShamSyp.Value + SyrSyp.Value) : ECashBook; } }
+            double ECashRaw { get { return ECashCounted ? Money.R(ECashValue - ValueGoods.ToSyp(ECash.Expected, ECash.Cur, F.Rate)) : 0; } }
+            /// <summary>نقد صار رصيداً بلا فاتورة (+) أو العكس (−).</summary>
+            public double Conv { get { return DailyCash.Converted(Money.R(CashCounted - CashComputed), ECashRaw); } }
+            /// <summary>فرق المعدود عن المحسوب بعد التحويل بينهما: + زيادة، − نقص.</summary>
+            public double CashDiff { get { return Money.R(CashCounted - CashComputed + Conv); } }
+            public double ECashDiff { get { return Money.R(ECashRaw - Conv); } }
+            /// <summary>البضاعة كلها دون الرصيد.</summary>
+            public double Goods { get { return F.StockValue - ECashBook; } }
+
+            /// <summary>يُدخل المعدود ويعيد حساب النمو. null = لم يُكتب بعد: تبقى الأرقام بالمحسوب.</summary>
+            public void Enter(double? cashSyp, double cashUsd, double? sham, double? syr)
+            {
+                Counted = cashSyp.HasValue;
+                CashSyp = cashSyp ?? 0; CashUsd = cashUsd;
+                CashCounted = Counted ? Money.R(CashSyp + CashUsd * F.Rate) : CashComputed;
+                ShamSyp = sham; SyrSyp = syr;
+                P.CountDiff = CountDiffBefore + ECashDiff;
+                EndUsd = Math.Round(Money.R(EndCapital) / F.Rate, 2);
+                Growth = Math.Round(EndUsd - StartUsd, 2);
+            }
+
             public double StartUsd, EndUsd, Growth;
             public double DepCapital, DepReimburse, DepLossCover, Withdrawals;
             public double Deposits { get { return DepCapital + DepReimburse + DepLossCover; } }
@@ -53,7 +86,7 @@ namespace ShopManager
             public double Distributable { get { return Math.Round(Profit - CarriedIn, 2); } }
             public double AssetsPending;
             public List<PartnerLine> Lines = new List<PartnerLine>();
-            public double EndCapital { get { return F.StockValue + F.Uncounted + F.Assets + CashCounted + F.CustDebt - F.SupDebt; } }
+            public double EndCapital { get { return Goods + ECashValue + F.Uncounted + F.Assets + CashCounted + F.CustDebt - F.SupDebt; } }
         }
 
         /// <summary>آخر إقفال سارٍ، أو null.</summary>
@@ -79,8 +112,8 @@ namespace ShopManager
             return d.ToString("yyyy-MM", Inv);
         }
 
-        /// <summary>حساب الإقفال الآن (معاينة، لا يكتب شيئاً). cashSyp = null: لم يُعَدّ الصندوق بعد (تُعرض الأرقام بالنقد المحسوب).</summary>
-        public static Calc Preview(double? cashSyp, double cashUsd)
+        /// <summary>حساب الإقفال الآن (معاينة، لا يكتب شيئاً). null: لم يُعَدّ بعد (تُعرض الأرقام بالنقد والرصيد المحسوبين).</summary>
+        public static Calc Preview(double? cashSyp, double cashUsd, double? sham, double? syr)
         {
             var c = new Calc();
             c.Prev = Capital.LatestSnapshot();
@@ -88,13 +121,17 @@ namespace ShopManager
             c.F = Capital.Now();
             c.FromAt = Convert.ToString(c.Prev["At"]);
             c.ToAt = Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv);
-            c.Counted = cashSyp.HasValue;
-            c.CashSyp = cashSyp ?? 0; c.CashUsd = cashUsd;
             c.CashComputed = c.F.Cash;
-            c.CashCounted = c.Counted ? Money.R(c.CashSyp + c.CashUsd * c.F.Rate) : c.F.Cash;
             c.StartUsd = Db.D(c.Prev["CapitalUsd"]);
-            c.EndUsd = Math.Round(Money.R(c.EndCapital) / c.F.Rate, 2);
-            c.Growth = Math.Round(c.EndUsd - c.StartUsd, 2);
+            int ecash = DailyCash.FindECashGroup();
+            var byValue = new List<string>();
+            foreach (var g in c.F.Groups)
+            {
+                if (!g.HasValue) continue;
+                if (g.Id == ecash) { c.ECash = g; c.ECashBook = g.ValueSyp; }
+                else byValue.Add(g.Name + " " + ValueGoods.M(g.Value, g.Cur));
+            }
+            c.ByValueText = string.Join("، ", byValue);
 
             // حركات الشركاء في الفترة (عدا ما كتبته اللقطات والإقفالات)
             const string Period = " FROM PartnerMoves WHERE SnapshotId IS NULL AND ClosingId IS NULL AND Date>@p0 AND Date<=@p1";
@@ -108,6 +145,8 @@ namespace ShopManager
                                             "WHERE m.Kind='reimburse' AND " + prevCond + " AND e.Id<=@p1", c.FromAt, curMark));
 
             c.P = PeriodPnl(c.FromAt, c.ToAt, prevCond, curMark);
+            c.CountDiffBefore = c.P.CountDiff;
+            c.Enter(cashSyp, cashUsd, sham, syr);
 
             DataRow lastC = LastClosing();
             c.CarriedIn = lastC == null ? 0 : Db.D(lastC["CarryOutUsd"]);
@@ -191,20 +230,27 @@ namespace ShopManager
         }
 
         /// <summary>
-        /// اعتماد الإقفال: لقطة بالنقد المعدود، وسطر الإقفال، وحركات الشركاء، وتعليم الأصول المقسومة. كله في معاملة واحدة.
+        /// اعتماد الإقفال: قيمة الرصيد المعدود، ولقطة بالنقد المعدود، وسطر الإقفال، وحركات الشركاء، وتعليم الأصول المقسومة. كله في معاملة واحدة.
+        /// sham, syr: رصيد شام كاش وسيريتل كاش، إجباريان ما دام للرصيد بند.
         /// </summary>
-        public static int Commit(double cashSyp, double cashUsd, string label, string lossAction, string note)
+        public static int Commit(double cashSyp, double cashUsd, double? sham, double? syr, string label, string lossAction, string note)
         {
             label = (label ?? "").Trim();
             if (label == "") throw new InvalidOperationException("اكتب اسم الشهر (مثلاً 2026-12).");
             if (cashSyp < 0 || cashUsd < 0) throw new InvalidOperationException("النقد المعدود لا يكون سالباً.");
+            foreach (double v in new[] { sham ?? 0, syr ?? 0 })
+            {
+                if (v < 0) throw new InvalidOperationException("رصيد شام كاش وسيريتل كاش لا يكون سالباً.");
+                if (Money.TooBig(v)) throw new InvalidOperationException(Money.TooBigText(v));
+            }
             string chk = Partners.Check();
             if (chk != "") throw new InvalidOperationException("صحّح الشركاء أولاً: " + chk);
             if (Db.Scalar("SELECT 1 FROM Closings WHERE IFNULL(Void,0)=0 AND Label=@p0", label) != null)
                 throw new InvalidOperationException("الشهر " + label + " مُقفل سابقاً.");
             Partners.SyncExpenses();
             Partners.SyncAssets();
-            var c = Preview(cashSyp, cashUsd);
+            var c = Preview(cashSyp, cashUsd, sham, syr);
+            if (c.HasECash && !c.ECashCounted) throw new InvalidOperationException("اكتب رصيد شام كاش ورصيد سيريتل كاش (0 إن لم يوجد): الإقفال يحتاجهما.");
             if (c.Distributable >= 0) lossAction = NoLoss;
             else if (lossAction != Cover && lossAction != Carry) throw new InvalidOperationException("الشهر خاسر: اختر تغطية الخسارة الآن أو ترحيلها للشهر القادم.");
             Allocate(c, lossAction);
@@ -215,14 +261,24 @@ namespace ShopManager
             using (var tx = cn.BeginTransaction())
             {
                 var tag = Audit.Tag(cn, tx, "الإقفال الشهري " + label, false);
+                object ecashRef = null;
+                if (c.HasECash)
+                {
+                    double Cur(double syp) { return ValueGoods.Exchange(syp, "SYP", c.ECash.Cur, c.F.Rate); }
+                    Db.ExecTx(cn, tx, "INSERT INTO ValueCounts(ValueGroupId,Kind,At,Value,Expected,Rate,DiffSyp,Note,UserId,Void,Conv) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,0,@p9)",
+                              c.ECash.Id, ValueGoods.Count, c.ToAt, Cur(c.ECashValue), Math.Round(c.ECash.Expected + Cur(c.Conv), 4), c.F.Rate, c.ECashDiff, "مع إقفال " + label, Session.User?.Id, c.Conv);
+                    ecashRef = Db.LastId(cn, tx);
+                    c.F.StockValue = c.Goods + c.ECashValue; c.ECashBook = c.ECashValue;     // اللقطة بالرصيد المعدود لا المحسوب
+                }
                 long snap = Capital.InsertSnapshot(cn, tx, Kind, c.ToAt, c.F, cashSyp, cashUsd, c.F.Uncounted, countId, "إقفال " + label);
                 Db.ExecTx(cn, tx, "INSERT INTO Closings(Label,SnapshotId,PrevSnapshotId,FromAt,ToAt,Rate,StartUsd,EndUsd,GrowthUsd,DepositsUsd,WithdrawalsUsd,ProfitUsd," +
                                   "CarriedInUsd,DistributableUsd,LossAction,CarryOutUsd,AssetsSplitUsd,CashComputed,CashCounted,Note,UserId,CreatedAt,Void," +
-                                  "PnlSales,PnlCogs,PnlExpenses,PnlDamages,PnlBadDebts,PnlAssetLoss,PnlCountDiff) " +
-                                  "VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10,@p11,@p12,@p13,@p14,@p15,@p16,@p17,@p18,@p19,@p20,@p21,0,@p22,@p23,@p24,@p25,@p26,@p27,@p28)",
+                                  "PnlSales,PnlCogs,PnlExpenses,PnlDamages,PnlBadDebts,PnlAssetLoss,PnlCountDiff,ShamSyp,SyrSyp,ECashRef) " +
+                                  "VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10,@p11,@p12,@p13,@p14,@p15,@p16,@p17,@p18,@p19,@p20,@p21,0,@p22,@p23,@p24,@p25,@p26,@p27,@p28,@p29,@p30,@p31)",
                           label, snap, Convert.ToInt64(c.Prev["Id"]), c.FromAt, c.ToAt, c.F.Rate, c.StartUsd, c.EndUsd, c.Growth, Math.Round(c.Deposits, 2), Math.Round(c.Withdrawals, 2), c.Profit,
-                          c.CarriedIn, c.Distributable, lossAction, Math.Round(carryOut, 2), c.AssetsPending, Money.R(c.CashComputed), c.CashCounted, note ?? "", Session.User?.Id, c.ToAt,
-                          c.P.Sales, c.P.Cogs, c.P.Expenses, c.P.Damages, c.P.BadDebts, c.P.AssetLoss, c.P.CountDiff);
+                          c.CarriedIn, c.Distributable, lossAction, Math.Round(carryOut, 2), c.AssetsPending, Money.R(c.CashCounted - c.CashDiff), c.CashCounted, note ?? "", Session.User?.Id, c.ToAt,
+                          c.P.Sales, c.P.Cogs, c.P.Expenses, c.P.Damages, c.P.BadDebts, c.P.AssetLoss, c.P.CountDiff,
+                          c.HasECash ? c.ShamSyp : null, c.HasECash ? c.SyrSyp : null, ecashRef);
                 closingId = (int)Db.LastId(cn, tx);
                 void Move(PartnerLine p, string kind, double usd, string text)
                 {
@@ -247,7 +303,8 @@ namespace ShopManager
         }
 
         /// <summary>
-        /// تراجع عن آخر إقفال (للمدير): تُلغى لقطته ويُحذف ما كتبه للشركاء، وتعود الأصول بانتظار التقسيم.
+        /// تراجع عن آخر إقفال (للمدير): تُلغى لقطته وقيمة الرصيد التي كتبها، ويُحذف ما كتبه للشركاء، وتعود الأصول بانتظار التقسيم.
+        /// إن كُتبت بعدها قيمة أحدث للرصيد (عدّ يومي) تبقى: الفرق بينهما محسوب عليها.
         /// مرفوض إن سحب شريك شيئاً بعده (سُحب على أساس حصصه).
         /// </summary>
         public static void UndoLast(string reason)
@@ -266,6 +323,10 @@ namespace ShopManager
                 var tag = Audit.Tag(cn, tx, "تراجع عن إقفال " + cl["Label"], false);
                 Db.ExecTx(cn, tx, "DELETE FROM PartnerMoves WHERE ClosingId=@p0", id);
                 Db.ExecTx(cn, tx, "UPDATE FixedAssets SET ClosingId=NULL WHERE ClosingId=@p0", id);
+                if (!(cl["ECashRef"] is DBNull))
+                    Db.ExecTx(cn, tx, "UPDATE ValueCounts SET Void=1, VoidReason=@p1, VoidAt=@p2, VoidBy=@p3 WHERE Id=@p0 AND Void=0 AND NOT EXISTS " +
+                                      "(SELECT 1 FROM ValueCounts n WHERE n.ValueGroupId=ValueCounts.ValueGroupId AND n.Void=0 AND n.Id>ValueCounts.Id)",
+                              Convert.ToInt64(cl["ECashRef"]), "تراجع عن الإقفال: " + reason.Trim(), Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv), Session.User?.Id);
                 Db.ExecTx(cn, tx, "UPDATE Closings SET Void=1, VoidReason=@p1 WHERE Id=@p0", id, reason.Trim());
                 Db.ExecTx(cn, tx, "UPDATE CapitalSnapshots SET Void=1, VoidReason=@p1, VoidAt=@p2, VoidBy=@p3 WHERE Id=@p0",
                           Convert.ToInt64(cl["SnapshotId"]), reason.Trim(), Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv), Session.User?.Id);
@@ -304,13 +365,22 @@ namespace ShopManager
             A("إلى", Convert.ToString(cl["ToAt"]).Substring(0, 16));
             A("سعر الصرف عند الإقفال", Db.D(cl["Rate"]).ToString("0.##", Inv));
             A("رأس المال آخر الفترة", "");
-            A("البضاعة بسعر الشراء", S(Db.D(sn["StockValue"])));
+            bool wallets = !(cl["ShamSyp"] is DBNull);     // إقفال عُدّ فيه الرصيد: له أسطره، فيُطرح من البضاعة
+            double sham = Db.D(cl["ShamSyp"]), syr = Db.D(cl["SyrSyp"]);
+            A("البضاعة بسعر الشراء", S(Db.D(sn["StockValue"]) - sham - syr));
             if (Db.D(sn["Uncounted"]) > 0) A("بضاعة غير مجرودة (تقدير)", S(Db.D(sn["Uncounted"])));
             if (Db.D(sn["Assets"]) > 0) A("الأصول الثابتة", S(Db.D(sn["Assets"])));
             A("النقد المعدود", S(Db.D(sn["Cash"])));
             if (Db.D(sn["CashUsd"]) > 0) A("منه دولارات", U(Db.D(sn["CashUsd"])));
             double diff = Db.D(cl["CashCounted"]) - Db.D(cl["CashComputed"]);
             if (Math.Abs(diff) >= 1) A(diff < 0 ? "نقص في الصندوق عن المحسوب" : "زيادة في الصندوق عن المحسوب", S(Math.Abs(diff)));
+            if (wallets)
+            {
+                A("رصيد شام كاش", S(sham));
+                A("رصيد سيريتل كاش", S(syr));
+                double ed = Db.D(Db.Scalar("SELECT DiffSyp FROM ValueCounts WHERE Id=@p0", Convert.ToInt64(cl["ECashRef"])));
+                if (Math.Abs(ed) >= 1) A(ed < 0 ? "نقص في الرصيد عن المحسوب" : "زيادة في الرصيد عن المحسوب", S(Math.Abs(ed)));
+            }
             A("ديون الزبائن (لنا)", S(Db.D(sn["CustDebt"])));
             A("ديون الموردين (علينا)", S(Db.D(sn["SupDebt"])));
             A("رأس المال", S(Db.D(sn["Capital"])));
@@ -401,6 +471,9 @@ namespace ShopManager
         readonly TextBox txtLabel = new TextBox { Width = 90, Font = new Font("Segoe UI", 12), Margin = new Padding(4, 6, 4, 0) };
         readonly TextBox txtCash = new TextBox { Width = 140, Font = new Font("Segoe UI", 13), TextAlign = HorizontalAlignment.Center, Margin = new Padding(4, 6, 4, 0) };
         readonly TextBox txtUsd = new TextBox { Width = 90, Font = new Font("Segoe UI", 13), TextAlign = HorizontalAlignment.Center, Margin = new Padding(4, 6, 4, 0), Text = "0" };
+        readonly TextBox txtSham = new TextBox { Width = 120, Font = new Font("Segoe UI", 13), TextAlign = HorizontalAlignment.Center, Margin = new Padding(4, 6, 4, 0) };
+        readonly TextBox txtSyr = new TextBox { Width = 120, Font = new Font("Segoe UI", 13), TextAlign = HorizontalAlignment.Center, Margin = new Padding(4, 6, 4, 0) };
+        readonly Label lblSham = UI.Lbl("شام كاش:"), lblSyr = UI.Lbl("سيريتل كاش:");
         readonly TextBox txtNote = new TextBox { Width = 200, Font = new Font("Segoe UI", 12), Margin = new Padding(4, 7, 4, 0) };
         readonly RadioButton rbCover = new RadioButton { Text = "تغطية الخسارة الآن", AutoSize = true, Margin = new Padding(12, 10, 4, 0) };
         readonly RadioButton rbCarry = new RadioButton { Text = "ترحيلها للشهر القادم", AutoSize = true, Margin = new Padding(4, 10, 4, 0) };
@@ -434,6 +507,9 @@ namespace ShopManager
             bar.Controls.Add(UI.Lbl("الشهر:")); bar.Controls.Add(txtLabel);
             bar.Controls.Add(UI.Lbl("النقد المعدود (الدرج + الخزنة) بالليرة:")); bar.Controls.Add(txtCash);
             bar.Controls.Add(UI.Lbl("وبالدولار:")); bar.Controls.Add(txtUsd);
+            bar.Controls.Add(lblSham); bar.Controls.Add(txtSham);
+            bar.Controls.Add(lblSyr); bar.Controls.Add(txtSyr);
+            foreach (var t in new[] { txtSham, txtSyr }) ScanField.GuardTyping(t);     // ماسح بوضع لوحة المفاتيح لا يملأ خانة مبلغ
             bar.Controls.Add(UI.Lbl("ملاحظة:")); bar.Controls.Add(txtNote);
             bar.Controls.Add(rbCover); bar.Controls.Add(rbCarry);
             btnCommit = LossUi.Btn(bar, "اعتماد الإقفال", Commit, Color.FromArgb(200, 230, 200));
@@ -452,7 +528,7 @@ namespace ShopManager
             Controls.Add(grid); Controls.Add(barH); Controls.Add(gridH); Controls.Add(lblStatus); Controls.Add(bar);
             txtLabel.Text = MonthClose.DefaultLabel();
             rbCarry.Checked = true;
-            foreach (var t in new[] { txtCash, txtUsd }) t.TextChanged += (a, b) => Fill();
+            foreach (var t in new[] { txtCash, txtUsd, txtSham, txtSyr }) t.TextChanged += (a, b) => { if (calc != null) lblStatus.Text = ""; Fill(); };     // التنبيه يزول عند الكتابة
             rbCover.CheckedChanged += (a, b) => Fill();
             if (!canEdit) Status("للعرض فقط: الإقفال يحتاج صلاحية (حسابات الشركاء).", true);
             Recalc();
@@ -468,7 +544,8 @@ namespace ShopManager
             try
             {
                 if (canEdit) { Partners.SyncExpenses(); Partners.SyncAssets(); }
-                calc = MonthClose.Preview(null, 0);
+                calc = MonthClose.Preview(null, 0, null, null);
+                lblSham.Visible = txtSham.Visible = lblSyr.Visible = txtSyr.Visible = calc.HasECash;
                 DailyCash.Safe(out double safeSyp, out double safeUsd);
                 safeText = DailyCash.SafeUsed ? DailyCash.Fmt(safeSyp, safeUsd) : "";
                 DataRow last = DailyCash.Last();
@@ -478,6 +555,19 @@ namespace ShopManager
             Fill();
         }
 
+        /// <summary>رصيد مكتوب في خانته، أو null إن تُركت فارغة أو لم يكن فيها رقم (0 يُكتب صراحةً).</summary>
+        static double? Amount(TextBox t)
+        {
+            string s = t.Text.Trim();
+            bool digit = false;
+            foreach (char ch in s)
+            {
+                if (char.IsDigit(ch)) digit = true;
+                else if (".,\u066B\u066C \u00A0".IndexOf(ch) < 0) return null;
+            }
+            return digit ? Db.Num(s) : (double?)null;
+        }
+
         void Fill()
         {
             var t = new DataTable();
@@ -485,11 +575,7 @@ namespace ShopManager
             if (calc == null) { grid.DataSource = t; return; }
             var c = calc;
             bool counted = txtCash.Text.Trim() != "";
-            c.Counted = counted;
-            c.CashSyp = Db.Num(txtCash.Text); c.CashUsd = Db.Num(txtUsd.Text);
-            c.CashCounted = counted ? Money.R(c.CashSyp + c.CashUsd * c.F.Rate) : c.CashComputed;
-            c.EndUsd = Math.Round(Money.R(c.EndCapital) / c.F.Rate, 2);
-            c.Growth = Math.Round(c.EndUsd - c.StartUsd, 2);
+            c.Enter(counted ? Db.Num(txtCash.Text) : (double?)null, Db.Num(txtUsd.Text), Amount(txtSham), Amount(txtSyr));
             bool loss = c.Distributable < 0;
             rbCover.Visible = rbCarry.Visible = loss;
             MonthClose.Allocate(c, rbCover.Checked ? MonthClose.Cover : MonthClose.Carry);
@@ -498,21 +584,25 @@ namespace ShopManager
             string S(double v) { return Money.F(v) + " ل.س"; }
             void H(string x) { t.Rows.Add(x, ""); }
             H("الفترة: من " + c.FromAt.Substring(0, 16) + " (" + (Convert.ToString(c.Prev["Kind"]) == Capital.Takeover ? "لقطة الاستلام" : "الإقفال السابق") + ") إلى الآن");
-            t.Rows.Add("البضاعة بسعر الشراء" + (c.F.NegativeItems > 0 ? "   ⚠ " + c.F.NegativeItems + " صنف مخزونه سالب لا يُحسب" : ""), S(c.F.StockValue));
-            if (c.F.ByValueText != "") t.Rows.Add("   منها بضاعة بالقيمة: " + c.F.ByValueText, S(c.F.ByValue));
-            string stale = ValueGoods.NotValuedSince(Clock.Today.ToString("yyyy-MM-dd", Inv));
+            t.Rows.Add("البضاعة بسعر الشراء" + (c.F.NegativeItems > 0 ? "   ⚠ " + c.F.NegativeItems + " صنف مخزونه سالب لا يُحسب" : ""), S(c.Goods));
+            if (c.ByValueText != "") t.Rows.Add("   منها بضاعة بالقيمة: " + c.ByValueText, S(c.F.ByValue - c.ECashBook));
+            string stale = Stale();
             if (stale != "") t.Rows.Add("   ⚠ لم تُكتب اليوم قيمة الباقي من", stale + " (ربحها هنا تقدير: اكتبها من شاشة بضاعة بالقيمة قبل الإقفال)");
             if (c.F.Uncounted > 0) t.Rows.Add("بضاعة غير مجرودة (تقدير الاستلام)", S(c.F.Uncounted));
             if (c.F.Assets > 0) t.Rows.Add("الأصول الثابتة", S(c.F.Assets));
             t.Rows.Add("النقد المحسوب", S(c.CashComputed));
             if (safeText != "") t.Rows.Add("   المسجّل بالخزنة منه (عدّها وأضِفها إلى الدرج)", safeText);
-            if (walletText != "") t.Rows.Add("   شام كاش وسيريتل كاش محسوبان فوق ضمن بند الرصيد: لا تُضِفهما هنا، وأغلق الوردية قبل الإقفال", "آخر عدّ: " + walletText);
-            if (counted)
-            {
-                double d = c.CashCounted - c.CashComputed;
-                t.Rows.Add("النقد المعدود", S(c.CashCounted) + (Math.Abs(d) >= 1 ? "   (" + (d < 0 ? "نقص " : "زيادة ") + S(Math.Abs(d)) + ")" : "   ✔ مطابق"));
-            }
+            string Diff(double d) { return Math.Abs(d) >= 1 ? "   (" + (d < 0 ? "نقص " : "زيادة ") + S(Math.Abs(d)) + ")" : "   ✔ مطابق"; }
+            if (counted) t.Rows.Add("النقد المعدود", S(c.CashCounted) + Diff(c.CashDiff));
             else t.Rows.Add("النقد المعدود", "⚠ اكتب النقد الموجود فعلاً في الصندوق (إجباري للإقفال)");
+            if (Math.Abs(c.Conv) >= 1) t.Rows.Add(c.Conv > 0 ? "   نقد صار رصيداً بلا فاتورة (ليس نقصاً ولا ربحاً)" : "   رصيد صار نقداً بلا فاتورة (ليس نقصاً ولا ربحاً)", S(Math.Abs(c.Conv)));
+            if (c.HasECash)
+            {
+                t.Rows.Add("شام كاش وسيريتل كاش: المحسوب", S(c.ECashBook));
+                if (walletText != "") t.Rows.Add("   آخر عدّ لهما", walletText);
+                if (c.ECashCounted) t.Rows.Add("شام كاش وسيريتل كاش: الموجود", S(c.ECashValue) + Diff(c.ECashDiff));
+                else t.Rows.Add("شام كاش وسيريتل كاش: الموجود", "⚠ اكتب رصيد كل واحد منهما في خانته (إجباري للإقفال، 0 إن لم يوجد)");
+            }
             t.Rows.Add("ديون الزبائن (لنا)", S(c.F.CustDebt));
             t.Rows.Add("ديون الموردين (علينا)", S(c.F.SupDebt));
             t.Rows.Add("رأس المال الآن", S(c.EndCapital) + " = " + U(c.EndUsd) + "  (سعر الصرف " + c.F.Rate.ToString("0.##", Inv) + ")");
@@ -537,7 +627,7 @@ namespace ShopManager
             }
             if (c.AssetsPending > 0) t.Rows.Add("أصول اشتُريت من الصندوق (تُقسم في هذا الإقفال)", U(c.AssetsPending));
             H(MonthClose.PnlHead);
-            foreach (var l in MonthClose.PnlLines(c.P, c.CashCounted - c.CashComputed, c.F.Rate, Db.D(c.Prev["Rate"]), c.Profit)) t.Rows.Add(l[0], l[1]);
+            foreach (var l in MonthClose.PnlLines(c.P, c.CashDiff, c.F.Rate, Db.D(c.Prev["Rate"]), c.Profit)) t.Rows.Add(l[0], l[1]);
             if (Convert.ToString(t.Rows[t.Rows.Count - 1][0]) != MonthClose.PnlSame) t.Rows.Add("توضيح", MonthClose.PnlWhy);
             grid.DataSource = t;
             UI.Col(grid, 0).FillWeight = 50; UI.Col(grid, 1).FillWeight = 50;
@@ -572,18 +662,26 @@ namespace ShopManager
             return r == null ? 0 : Convert.ToInt32(r["Id"]);
         }
 
+        /// <summary>بنود بالقيمة لم تُكتب قيمتها اليوم (دون الرصيد: يُكتب هنا إجبارياً).</summary>
+        string Stale() { return ValueGoods.NotValuedSince(Clock.Today.ToString("yyyy-MM-dd", Inv), calc.HasECash ? calc.ECash.Id : 0); }
+
         void Commit()
         {
             if (calc == null) return;
             if (txtCash.Text.Trim() == "") { Status("عدّ الصندوق واكتب المبلغ الموجود فيه (ولو 0): الإقفال يحتاجه.", true); txtCash.Focus(); return; }
+            double? sham = Amount(txtSham), syr = Amount(txtSyr);
+            if (calc.HasECash && sham == null) { Status("اكتب رصيد شام كاش (0 إن لم يوجد): الإقفال يحتاجه.", true); txtSham.Focus(); return; }
+            if (calc.HasECash && syr == null) { Status("اكتب رصيد سيريتل كاش (0 إن لم يوجد): الإقفال يحتاجه.", true); txtSyr.Focus(); return; }
             double cash = Db.Num(txtCash.Text), usd = Db.Num(txtUsd.Text);
             Fill();
             var c = calc;
             bool loss = c.Distributable < 0;
             string action = loss ? (rbCover.Checked ? MonthClose.Cover : MonthClose.Carry) : MonthClose.NoLoss;
-            string stale = ValueGoods.NotValuedSince(Clock.Today.ToString("yyyy-MM-dd", Inv));
+            string stale = Stale();
             string msg = (stale != "" ? "⚠ لم تُكتب اليوم قيمة الباقي من: " + stale + ". ربحها في هذا الإقفال تقدير.\n\n" : "") +
                          "اعتماد إقفال " + txtLabel.Text.Trim() + "؟\n\n" +
+                         "النقد المعدود: " + DailyCash.Fmt(cash, usd) + "\n" +
+                         (c.HasECash ? "شام كاش: " + Money.F(sham.Value) + " ل.س\nسيريتل كاش: " + Money.F(syr.Value) + " ل.س\n" : "") +
                          "ربح الشهر: " + c.Profit.ToString("#,0.##", Inv) + " $\n" +
                          (loss ? "الخسارة: " + (-c.Distributable).ToString("#,0.##", Inv) + " $ — " + (action == MonthClose.Cover ? "تُغطّى الآن من أرصدة الشركاء" : "تُرحَّل للشهر القادم")
                                : "الموزّع: " + c.Distributable.ToString("#,0.##", Inv) + " $ بنسب الشركاء") +
@@ -592,8 +690,8 @@ namespace ShopManager
             if (!UI.Confirm(this, msg)) return;
             try
             {
-                int id = MonthClose.Commit(cash, usd, txtLabel.Text, action, txtNote.Text.Trim());
-                txtCash.Text = ""; txtNote.Text = "";
+                int id = MonthClose.Commit(cash, usd, sham, syr, txtLabel.Text, action, txtNote.Text.Trim());
+                txtCash.Text = ""; txtSham.Text = ""; txtSyr.Text = ""; txtNote.Text = "";
                 Recalc();
                 LoadHistory();
                 Status("✓ اعتُمد إقفال " + Db.Scalar("SELECT Label FROM Closings WHERE Id=@p0", id) + ". اطبع التقرير أو أرسله واتساب لصاحب رأس المال.", false);

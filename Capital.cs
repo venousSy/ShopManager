@@ -53,6 +53,7 @@ namespace ShopManager
         public double StockValue;       // المخزون الموجب × سعر الشراء الآن + البضاعة بالقيمة
         public double ByValue;          // منها بضاعة بالقيمة (ValueGoods.cs): موالح وما شابه، قيمتها مكتوبة لا معدودة
         public string ByValueText = ""; // "موالح 3,750 $، نبيذ 2,000 ل.س"
+        public System.Collections.Generic.List<ValueGoods.State> Groups;     // البنود نفسها (الإقفال الشهري يفصل منها الرصيد)
         public string ByValueMissing = ""; // بنود لم تُكتب قيمتها قط (قيمتها هنا 0)
         public long StockItems;         // أصناف مخزونها موجب
         public long NoCostInStock;      // أصناف في المخزون بلا سعر شراء (قيمتها 0 هنا)
@@ -87,7 +88,8 @@ namespace ShopManager
             f.StockItems = Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM Products WHERE Stock>0 AND " + ValueGoods.NotInGroup));
             f.NoCostInStock = Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM Products WHERE Stock>0 AND IFNULL(CostPrice,0)=0 AND " + ValueGoods.NotInGroup));
             var byValue = new System.Collections.Generic.List<string>();
-            foreach (var g in ValueGoods.All())
+            f.Groups = ValueGoods.All();
+            foreach (var g in f.Groups)
             {
                 if (!g.HasValue) { f.ByValueMissing += (f.ByValueMissing == "" ? "" : "، ") + g.Name; continue; }
                 f.ByValue += g.ValueSyp;
