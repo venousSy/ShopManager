@@ -63,7 +63,7 @@ namespace ShopManager
             grid.MultiSelect = false;
             grid.CellDoubleClick += (a, b) => { if (b.RowIndex >= 0) Details(); };
 
-            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 62, Padding = new Padding(8), BackColor = Color.FromArgb(235, 242, 250) };
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, MinimumSize = new Size(0, 62), Padding = new Padding(8), BackColor = Color.FromArgb(235, 242, 250) };
             dtFrom.Format = DateTimePickerFormat.Short;
             dtTo.Format = DateTimePickerFormat.Short;
             dtFrom.Margin = new Padding(4, 10, 4, 0);
