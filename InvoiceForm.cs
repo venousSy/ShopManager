@@ -321,7 +321,7 @@ namespace ShopManager
                 cmbCur.SelectedIndexChanged += (a, b) => curChanged();
                 chkKeepUsd.CheckedChanged += (a, b) => curChanged();
                 txtRate.TextChanged += (a, b) => Recalc();     // عمود العملة الأخرى يتبع سعر الصرف المكتوب
-                cmbCur.SelectedIndex = 0;
+                cmbCur.SelectedItem = "SYP";     // الفاتورة الجديدة بالليرة؛ الفاتورة المحفوظة تُفتح بعملتها
                 txtInvNo.Width = 110;
                 txtInvNo.Margin = new Padding(4, 8, 4, 0);
                 var btnNewProd = new Button { Text = "صنف جديد", AutoSize = true, Margin = new Padding(4, 6, 4, 0) };
