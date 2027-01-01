@@ -17,7 +17,7 @@ namespace ShopManager
         readonly Func<int, string> onAdded;      // يعيد ما رُبط بالمنتج من بيع سريع سابق ("" = لا شيء)
 
         readonly TextBox txtName = new TextBox();
-        readonly ComboBox cmbCat = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown };
+        readonly ComboBox cmbCat = new ComboBox();
         readonly TextBox txtBar = new TextBox();
         readonly TextBox txtSell = new TextBox();
         readonly TextBox txtCost = new TextBox { Width = 200 };
@@ -59,8 +59,6 @@ namespace ShopManager
             ScanField.Allow(txtBar);
             ScanField.Allow(txtName);     // باركود ممسوح في خانة الاسم يُنقل لخانة الباركود عند Enter
             txtSell.PlaceholderText = "يُحسب من سعر الشراء، أو اكتبه";
-            foreach (DataRow r in Db.Query("SELECT DISTINCT Category FROM Products WHERE IFNULL(Category,'')<>'' ORDER BY Category").Rows)
-                cmbCat.Items.Add(Convert.ToString(r[0]));
             foreach (var l in new[] { lblName, lblBar, lblGroup, lblSell }) { l.AutoSize = true; l.MaximumSize = new Size(440, 0); l.Font = new Font("Segoe UI", 10, FontStyle.Bold); l.Margin = new Padding(3, 0, 3, 6); }
 
             var tl = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Padding = new Padding(16, 12, 16, 0) };
@@ -78,7 +76,7 @@ namespace ShopManager
             };
             row("الصنف الرئيسي\n(اختياري)", cmbGroup, lblGroup);
             lblNameCaption = row("اسم المنتج", txtName, lblName);
-            row("القسم (اختياري)", cmbCat, null);
+            row("القسم (اختياري)", ProductCategories.Field(cmbCat), null);
             row("الباركود", txtBar, lblBar);
             var costRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
             txtCost.Margin = cmbCur.Margin = new Padding(3, 3, 3, 2);
@@ -164,7 +162,7 @@ namespace ShopManager
                     finally { settingSell = false; }
                     sellManual = gMargin < 0 && gSell > 0;
                 }
-                if (groups[GroupName].Value != "") cmbCat.Text = groups[GroupName].Value;
+                if (groups[GroupName].Value != "") ProductCategories.Pick(cmbCat, groups[GroupName].Value);
                 Mark(lblGroup, "صنف رئيسي موجود، له " + gCount + " تفريعة. السعر مشترك بينها.", false, true);
             }
             else Mark(lblGroup, "صنف رئيسي جديد: سيُنشأ \"" + GroupName + "\".", false);
@@ -325,7 +323,6 @@ namespace ShopManager
                 cmbGroup.Items.Add(group);
             }
             added++;
-            if (cat != "" && !cmbCat.Items.Contains(cat)) cmbCat.Items.Add(cat);
             string linked = onAdded(id);
             System.Media.SystemSounds.Beep.Play();
             lblDone.Text = "✓ أُضيف: " + name + (bc != "" ? " (" + bc + ")" : "") + "   |   أُضيف في هذه النافذة: " + added + (linked != "" ? "\n" + linked : "");

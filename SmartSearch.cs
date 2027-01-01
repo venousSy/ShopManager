@@ -82,6 +82,9 @@ namespace ShopManager
             return 0;
         }
 
+        /// <summary>كلمتان متقاربتان في أي اتجاه: إحداهما جزء من الأخرى أو بينهما خطأ إملائي ("شوكولاته" و"شوكولا").</summary>
+        public static bool Close(string a, string b) { return TokenMatch(a, b, out _) > 0 || TokenMatch(b, a, out _) > 0; }
+
         /// <summary>مسافة التحرير (Damerau-Levenshtein المبسطة) مع توقف مبكر إذا تجاوزت الحد.</summary>
         static int Distance(string a, string b, int max)
         {

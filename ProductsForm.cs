@@ -38,35 +38,8 @@ namespace ShopManager
             UI.SetupGrid(grid, false);
             grid.AllowUserToDeleteRows = false;
             grid.CellValidating += CheckCellForDuplicates;   // تنبيه التكرار فور مغادرة خلية الاسم أو الباركود
-            // عمود القسم: قائمة يمكن الكتابة فيها، والقسم الجديد يُضاف للقائمة قبل قبول القيمة
-            grid.EditingControlShowing += (a, e) =>
-            {
-                if (!(e.Control is ComboBox cb)) return;
-                // مربع القائمة نفسه يُعاد استخدامه بين العمودين: العملة اختيار فقط بلا كتابة
-                if (grid.CurrentCell?.OwningColumn.Name == "CostCurrency") { cb.DropDownStyle = ComboBoxStyle.DropDownList; return; }
-                if (grid.CurrentCell?.OwningColumn.Name != "Category") return;
-                cb.DropDownStyle = ComboBoxStyle.DropDown;
-                cb.AutoCompleteMode = AutoCompleteMode.None;
-                // الكتابة في القائمة لا تُعدّ تعديلاً في الجدول إلا بإخبار الجدول بذلك (وإلا يضيع القسم الجديد المكتوب)
-                if (!Equals(cb.Tag, "cat"))
-                {
-                    cb.Tag = "cat";
-                    cb.TextChanged += (s2, e2) => { if (grid.IsCurrentCellInEditMode && grid.EditingControl == cb && grid.CurrentCell?.OwningColumn.Name == "Category") grid.NotifyCurrentCellDirty(true); };
-                }
-            };
-            grid.CellValidating += (a, e) =>
-            {
-                if (e.ColumnIndex < 0 || grid.Columns[e.ColumnIndex].Name != "Category") return;
-                string v = Convert.ToString(e.FormattedValue).Trim();
-                EnsureCategoryItem(v);
-                // القسم الجديد صار في القائمة: نختاره في مربع التعديل ليُقبل كقيمة للخلية
-                if (v != "" && grid.EditingControl is ComboBox cb && !Equals(cb.SelectedItem, v))
-                {
-                    cb.Items.Clear();
-                    foreach (var it in ((DataGridViewComboBoxColumn)grid.Columns["Category"]).Items) cb.Items.Add(it);
-                    cb.SelectedItem = v;
-                }
-            };
+            // القسم والعملة: اختيار من القائمة بلا كتابة (أصل عمود القائمة). القسم الجديد من زر «قسم جديد»
+            grid.EditingControlShowing += (a, e) => { if (e.Control is ComboBox cb) ProductCategories.LockWheel(cb); };
             grid.DataError += (a, e) =>
             {
                 if (e.ColumnIndex >= 0 && grid.Columns[e.ColumnIndex].Name == "Category")
@@ -132,6 +105,9 @@ namespace ShopManager
             var btnVar = MakeBtn("تفريعات / ربط بصنف رئيسي", (a, b) => OpenVariants());
             btnVar.BackColor = Color.FromArgb(236, 230, 250);
             bar.Controls.Add(btnVar);
+            var btnCat = new StayButton { Text = "قسم جديد", AutoSize = true, Margin = btnVar.Margin };
+            btnCat.Click += (a, b) => AddCategory();
+            bar.Controls.Add(btnCat);
             bar.Controls.Add(MakeBtn("حفظ الآن", (a, b) => SaveChanges(false)));
             bar.Controls.Add(MakeBtn("حذف الصنف الحالي", (a, b) => DeleteCurrent()));
             if (Session.Can(Perm.Audit))
@@ -166,9 +142,9 @@ namespace ShopManager
             lblInfo.Dock = DockStyle.Bottom;
             lblInfo.Height = 64;
             lblInfo.Padding = new Padding(8, 8, 8, 0);
-            lblInfo.Text = "اكتب في الجدول مباشرة: كل تعديل يُحفظ تلقائياً (الصنف الجديد يُحفظ عند الانتقال لسطر آخر)، وCtrl+Z يتراجع عن آخر حفظ. عملة الشراء: اخترها من القائمة (ل.س أو $). " +
+            lblInfo.Text = "اكتب في الجدول مباشرة: كل تعديل يُحفظ تلقائياً (الصنف الجديد يُحفظ عند الانتقال لسطر آخر)، وCtrl+Z يتراجع عن آخر حفظ. القسم وعملة الشراء من القائمة، والقسم الجديد من زر (قسم جديد). " +
                            "نسبة الربح: 0.15 تعني 15% فيُحسب سعر البيع تلقائياً ويتغيّر مع سعر الصرف للأصناف المشتراة بالدولار. " +
-                           "اتركها -1 لسعر بيع ثابت. وتعديلك يدوياً لسعر البيع يجعله ثابتاً. القسم اختياري. الباركود يُحفظ فور كتابته أو مسحه. " +
+                           "اتركها -1 لسعر بيع ثابت. وتعديلك يدوياً لسعر البيع يجعله ثابتاً. الباركود يُحفظ فور كتابته أو مسحه. " +
                            "تاريخ الإنتاج والانتهاء اختياريان (مثل 15/3/2027 أو 3/2027): المنتهي بالأحمر والقريب بالبرتقالي. " +
                            "خلايا السعر البنفسجية = تفريعات صنف رئيسي سعرها مشترك: تعديل سعر واحدة يغيّر الكل.";
 
@@ -853,7 +829,7 @@ namespace ShopManager
         }
 
         /// <summary>
-        /// عمود القسم قائمة منسدلة بالأقسام الموجودة، ويقبل كتابة قسم جديد (يُضاف للقائمة).
+        /// عمود القسم قائمة منسدلة بالأقسام الموجودة، للاختيار فقط (السطر الفارغ = بلا قسم).
         /// يُستبدل العمود النصي المولّد تلقائياً مرة واحدة، وتُحدَّث القائمة مع كل تحميل.
         /// </summary>
         void SetupCategoryColumn()
@@ -869,16 +845,34 @@ namespace ShopManager
                     Name = "Category", DataPropertyName = "Category", HeaderText = "القسم", FillWeight = 80,
                     DisplayStyle = DataGridViewComboBoxDisplayStyle.Nothing,          // نص عادي، والسهم عند التعديل فقط
                     DisplayStyleForCurrentCellOnly = true, FlatStyle = FlatStyle.Flat, MaxDropDownItems = 20,
+                    DropDownWidth = 200,         // أعرض من العمود: الاختيار من القائمة وحدها، فالاسم يجب أن يظهر كاملاً
                     SortMode = DataGridViewColumnSortMode.Automatic
                 };
                 grid.Columns.Insert(idx, col);
                 col.DisplayIndex = disp;
             }
-            var cats = new SortedSet<string>(StringComparer.CurrentCulture);
+            var cats = new SortedSet<string>(ProductCategories.All(), StringComparer.CurrentCulture);
             foreach (DataRow r in tbl.Rows) if (Live(r) && !Blank(r["Category"])) cats.Add(Convert.ToString(r["Category"]));
-            foreach (DataRow r in Db.Query("SELECT DISTINCT Category FROM Products WHERE IFNULL(Category,'')<>''").Rows) cats.Add(Convert.ToString(r[0]));
             col.Items.Clear();
+            col.Items.Add("");
             foreach (var c in cats) col.Items.Add(c);
+        }
+
+        /// <summary>
+        /// زر لا يسحب المؤشر من الجدول: الصنف الذي ما زال يُكتب في السطر الأخير يبقى مكانه ليُختار قسمه الجديد
+        /// (مغادرة السطر تحفظه بلا قسم وتنقله إلى أول القائمة).
+        /// </summary>
+        sealed class StayButton : Button { public StayButton() { SetStyle(ControlStyles.Selectable, false); } }
+
+        /// <summary>زر «قسم جديد»: يضيفه لقائمة عمود القسم، ثم يُختار للأصناف المطلوبة.</summary>
+        void AddCategory()
+        {
+            // قائمة القسم المفتوحة لا ترى الجديد فتُغلق. أي خانة أخرى تبقى كما هي: إنهاؤها هنا يتخطّى فحص الاسم المكرر
+            if (grid.CurrentCell?.OwningColumn.Name == "Category") grid.EndEdit();
+            string name = ProductCategories.AskNew(this);
+            if (name == null) return;
+            SetupCategoryColumn();
+            lblSaved.Text = "✓ القسم \"" + name + "\" صار في القائمة: اختره من عمود القسم";
         }
 
         /// <summary>
@@ -909,7 +903,7 @@ namespace ShopManager
             col.DisplayIndex = disp;
         }
 
-        /// <summary>قيمة قسم ليست في القائمة (قسم جديد كُتب، أو أُضيف من نافذة أخرى): تُضاف للقائمة بدل رسالة خطأ.</summary>
+        /// <summary>قيمة قسم ليست في القائمة (صنف أُضيف بقسم جديد من نافذة أخرى): تُضاف للقائمة بدل رسالة خطأ.</summary>
         void EnsureCategoryItem(string v)
         {
             v = (v ?? "").Trim();

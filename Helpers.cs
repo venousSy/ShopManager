@@ -462,9 +462,8 @@ namespace ShopManager
                 f.StartPosition = FormStartPosition.CenterParent;
                 f.MaximizeBox = false; f.MinimizeBox = false;
                 var lbl = new Label { Text = info, Dock = DockStyle.Top, Height = 90, Padding = new Padding(12) };
-                var cmb = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDown, Font = new Font("Segoe UI", 13) };
-                foreach (DataRow r in Db.Query("SELECT DISTINCT Category FROM Products WHERE IFNULL(Category,'')<>'' ORDER BY Category").Rows)
-                    cmb.Items.Add(Convert.ToString(r[0]));
+                var cmb = new ComboBox { Dock = DockStyle.Top, Font = new Font("Segoe UI", 13) };
+                ProductCategories.Fill(cmb);
                 var ok = new Button { Text = "موافق", Dock = DockStyle.Bottom, Height = 44 };
                 string result = null;
                 ok.Click += (a, b) =>
@@ -502,9 +501,8 @@ namespace ShopManager
                 tl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
                 var txtName = new TextBox { Text = name };
                 var txtBar = new TextBox { Text = barcode };
-                var cmbCat = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown };
-                foreach (DataRow r in Db.Query("SELECT DISTINCT Category FROM Products WHERE IFNULL(Category,'')<>'' ORDER BY Category").Rows)
-                    cmbCat.Items.Add(Convert.ToString(r[0]));
+                var cmbCat = new ComboBox();
+                ProductCategories.Fill(cmbCat);
                 var txtMargin = new TextBox { Text = "0.15" };
                 var txtSell = new TextBox();
                 Action<string, Control> row = (label, c) =>

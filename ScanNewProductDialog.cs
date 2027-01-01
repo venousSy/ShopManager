@@ -51,7 +51,7 @@ namespace ShopManager
         readonly ComboBox cmbGroup = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown };
         readonly TextBox txtFlavor = new TextBox();
         readonly TextBox txtOthers = new TextBox { Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical, Height = 84 };
-        readonly ComboBox cmbCat = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown };
+        readonly ComboBox cmbCat = new ComboBox();
         readonly TextBox txtCost = new TextBox { Width = 200 };
         readonly ComboBox cmbCur = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
         readonly TextBox txtSell = new TextBox();
@@ -96,8 +96,6 @@ namespace ShopManager
             txtSell.PlaceholderText = "يُحسب من سعر الشراء، أو اكتبه";
             txtFlavor.PlaceholderText = "مثل: برتقال";
             txtOthers.PlaceholderText = "اختياري: تفريعات أخرى من نفس الصنف بلا باركود الآن، كل واحدة بسطر (جوافة، مانجا...). تُربط بباركودها لاحقاً بالمسح.";
-            foreach (DataRow r in Db.Query("SELECT DISTINCT Category FROM Products WHERE IFNULL(Category,'')<>'' ORDER BY Category").Rows)
-                cmbCat.Items.Add(Convert.ToString(r[0]));
             foreach (DataRow r in Db.Query("SELECT Id, Name, IFNULL(Category,'') AS Category FROM ProductGroups ORDER BY Name").Rows)
             {
                 string n = Convert.ToString(r["Name"]);
@@ -141,7 +139,7 @@ namespace ShopManager
             row("التفريعة", txtFlavor, variantRows);
             note(lblGroup, variantRows);
             row("تفريعات أخرى\n(اختياري، كل\nواحدة بسطر)", txtOthers, variantRows);
-            row("القسم (اختياري)", Host(cmbCat), null);
+            row("القسم (اختياري)", ProductCategories.Field(cmbCat), null);
             row("سعر الشراء", cost, null);
             row("سعر البيع (ل.س)", txtSell, null);
             note(lblPrice, null);
@@ -197,7 +195,7 @@ namespace ShopManager
 
             // تعبئة أولية: ما كُتب في البحث، أو آخر صنف رئيسي استُعمل
             typed = (typed ?? "").Trim();
-            cmbCat.Text = lastCat;
+            ProductCategories.Pick(cmbCat, lastCat);
             if (typed != "" && groups.ContainsKey(typed)) { rbVariant.Checked = true; cmbGroup.Text = typed; }
             else if (lastVariant) { rbVariant.Checked = true; cmbGroup.Text = lastGroup; txtFlavor.Text = typed; }
             else { rbSingle.Checked = true; txtName.Text = typed; }
@@ -345,7 +343,7 @@ namespace ShopManager
                     settingSell = true;
                     try { txtSell.Text = gSell > 0 ? gSell.ToString("0.##", CultureInfo.InvariantCulture) : ""; } finally { settingSell = false; }
                 }
-                if (g.Value != "") cmbCat.Text = g.Value;
+                if (g.Value != "") ProductCategories.Pick(cmbCat, g.Value);
             }
             CheckName();
             PriceChanged();

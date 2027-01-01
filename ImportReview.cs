@@ -65,8 +65,7 @@ namespace ShopManager
 
             var cat = new DataGridViewComboBoxColumn { Name = "Cat", HeaderText = "القسم (للإضافة)", FlatStyle = FlatStyle.Flat, FillWeight = 90 };
             cat.Items.Add("");
-            foreach (DataRow r in Db.Query("SELECT DISTINCT Category FROM Products WHERE IFNULL(Category,'')<>'' ORDER BY Category").Rows)
-                cat.Items.Add(Convert.ToString(r[0]));
+            cat.Items.AddRange(ProductCategories.All().ToArray());
             grid.Columns.Add(cat);
 
             grid.Columns.Add("PId", "PId"); grid.Columns["PId"].Visible = false;
@@ -84,18 +83,7 @@ namespace ShopManager
             }
 
             grid.CellContentClick += OnCellClick;
-            grid.EditingControlShowing += (a, b) =>
-            {
-                var cb = b.Control as ComboBox;
-                if (cb != null && grid.CurrentCell != null && grid.Columns[grid.CurrentCell.ColumnIndex].Name == "Cat")
-                    cb.DropDownStyle = ComboBoxStyle.DropDown;     // يسمح بكتابة قسم جديد
-            };
-            grid.CellValidating += (a, b) =>
-            {
-                if (grid.Columns[b.ColumnIndex].Name != "Cat") return;
-                string t = Convert.ToString(b.FormattedValue).Trim();
-                if (t != "" && !cat.Items.Contains(t)) cat.Items.Add(t);
-            };
+            grid.EditingControlShowing += (a, b) => { if (b.Control is ComboBox cb) ProductCategories.LockWheel(cb); };
 
             var note = new Label
             {
@@ -115,6 +103,13 @@ namespace ShopManager
                 foreach (DataGridViewRow r in grid.Rows)
                     if (Convert.ToInt32(r.Cells["PId"].Value) > 0) r.Cells["Act"].Value = ActMap;
             };
+            var newCat = new Button { Text = "قسم جديد", AutoSize = true, Margin = new Padding(6, 10, 4, 0) };
+            newCat.Click += (a, b) =>
+            {
+                grid.EndEdit();
+                string name = ProductCategories.AskNew(this);
+                if (name != null) cat.Items.Add(name);
+            };
             var cancel = new Button { Text = "إلغاء (تجاهل الأصناف غير الموجودة)", AutoSize = true, Margin = new Padding(6, 10, 4, 0), DialogResult = DialogResult.Cancel };
             chkRemember.Text = "تذكّر الربط لأسماء المورد في الفواتير القادمة";
             chkRemember.Checked = true;
@@ -123,6 +118,7 @@ namespace ShopManager
             bar.Controls.Add(ok);
             bar.Controls.Add(skipAll);
             bar.Controls.Add(acceptSug);
+            bar.Controls.Add(newCat);
             bar.Controls.Add(cancel);
             bar.Controls.Add(chkRemember);
             CancelButton = cancel;
