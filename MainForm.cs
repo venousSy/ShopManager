@@ -377,6 +377,7 @@ namespace ShopManager
             long overLimit = Convert.ToInt64(Db.Scalar("SELECT COUNT(*) FROM (" + Sql.CustomerBaseSql() + ") WHERE Archived=0 AND Bal>" + Db.DebtLimit.ToString(CultureInfo.InvariantCulture)));
             long expiring = 0, pending = 0;
             try { expiring = ExpiryUtil.CountAlerts(); } catch { }
+            PendingProducts.AutoLink();      // باركود سُجّل من أي طريق آخر (إدخال مباشر في القاعدة مثلاً)
             try { if (Session.Can(Perm.Products)) pending = PendingProducts.Count(); } catch { }
             int offers = 0;
             try { offers = Offers.ActiveNow(); } catch { }

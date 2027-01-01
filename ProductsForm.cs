@@ -152,10 +152,9 @@ namespace ShopManager
             bar.Controls.Add(MakeBtn("استيراد من CSV", (a, b) => ImportCsv()));
             bar.Controls.Add(MakeBtn("ربط الباركود بالمسح", (a, b) => UI.ShowPage(new BarcodeLinkForm(), () => { if (!IsDisposed && tbl.GetChanges() == null) Reload(); })));
             // باركودات بيعت بإدخال سريع من فاتورة البيع (عدد وسعر فقط) وتنتظر إدخال الصنف
-            long pending = 0;
-            try { pending = PendingProducts.Count(); } catch { }
-            var btnPending = MakeBtn("أصناف تنتظر الإدخال" + (pending > 0 ? " (" + pending + ")" : ""), (a, b) => UI.ShowPage(new PendingProductsForm(), () => { if (!IsDisposed && tbl.GetChanges() == null) Reload(); }));
-            if (pending > 0) btnPending.BackColor = Color.FromArgb(255, 224, 160);
+            btnPending = MakeBtn("", (a, b) => UI.ShowPage(new PendingProductsForm(), () => { if (!IsDisposed && tbl.GetChanges() == null) Reload(); }));
+            ShowPending();
+            Activated += (a, b) => ShowPending();      // سُجّل باركود أو بيع من نافذة أخرى
             bar.Controls.Add(btnPending);
             bar.Controls.Add(MakeBtn("تصدير إلى إكسل", (a, b) => ExportExcel()));
             bar.Controls.Add(MakeBtn("اعتماد المخزون كمخزون افتتاحي", (a, b) => SetOpeningStock()));
@@ -204,13 +203,18 @@ namespace ShopManager
                 if (Equals(old, e2.ProposedValue)) return;
                 if (col.ColumnName == "Barcode" && IsSavedRow(row))
                 {
-                    // الباركود يُحفظ فوراً، فالتراجع يعيده في القاعدة أيضاً
+                    // الباركود يُحفظ فوراً، فالتراجع يعيده في القاعدة أيضاً، ويفكّ أولاً البيع السريع الذي رُبط به
                     object id = row["Id"];
+                    var link = barcodeLink = new PendingProducts.Result[1];
                     undo.Push("باركود", () =>
                     {
+                        link[0]?.Undo();
+                        // سطره الآن: إعادة تحميل الجدول (بعد إغلاق صفحة أخرى) تستبدل سطوره
+                        DataRow now = Live(row) ? row : tbl.Rows.Cast<DataRow>().FirstOrDefault(r => IsSavedRow(r) && Equals(r["Id"], id));
                         suspend = true;
-                        try { row[col] = old; Db.Exec("UPDATE Products SET Barcode=@p0 WHERE Id=@p1", Blank(old) ? null : Convert.ToString(old), id); }
+                        try { if (now != null) now[col] = old; Db.Exec("UPDATE Products SET Barcode=@p0 WHERE Id=@p1", Blank(old) ? null : Convert.ToString(old), id); }
                         finally { suspend = false; }
+                        if (link[0] != null) ShowStock(link[0]);
                     });
                     return;
                 }
@@ -240,7 +244,8 @@ namespace ShopManager
             {
                 if (suspend || e2.Column.ColumnName != "Barcode" || !IsSavedRow(e2.Row)) return;
                 DataRow row = e2.Row;
-                BeginInvoke(new Action(() => AutoSaveBarcode(row)));
+                var link = barcodeLink; barcodeLink = null;
+                BeginInvoke(new Action(() => AutoSaveBarcode(row, link)));
             };
             tbl.RowChanged += (s2, e2) =>
             {
@@ -410,11 +415,16 @@ namespace ShopManager
             }
         }
 
-        /// <summary>يضيف صنفاً حُفظ للتو في القاعدة إلى الجدول كصف محفوظ (لا يُعاد حفظه)، مع إمكانية التراجع.</summary>
-        void AddSavedRow(int id)
+        /// <summary>
+        /// يضيف صنفاً حُفظ للتو في القاعدة إلى الجدول كصف محفوظ (لا يُعاد حفظه)، مع إمكانية التراجع.
+        /// يعيد ما رُبط به من بيع سريع سابق بباركوده ("" = لا شيء).
+        /// </summary>
+        string AddSavedRow(int id)
         {
+            string code = Convert.ToString(Db.Scalar("SELECT IFNULL(Barcode,'') FROM Products WHERE Id=@p0", id));
+            var link = code != "" ? PendingProducts.AutoLink(code) : null;
             var t = Db.Query("SELECT " + Cols + " FROM Products WHERE Id=@p0", id);
-            if (t.Rows.Count == 0) return;
+            if (t.Rows.Count == 0) return "";
             DataRow row;
             suspend = true;
             try { tbl.ImportRow(t.Rows[0]); row = tbl.Rows[tbl.Rows.Count - 1]; FillGroupNames(new[] { row }); row.AcceptChanges(); }
@@ -422,10 +432,13 @@ namespace ShopManager
             string name = Convert.ToString(row["Name"]);
             undo.Push("إضافة " + name, () =>
             {
+                link?.Undo();
                 Db.Exec("DELETE FROM Products WHERE Id=@p0 AND NOT EXISTS (SELECT 1 FROM SaleItems WHERE ProductId=@p0) AND NOT EXISTS (SELECT 1 FROM PurchaseItems WHERE ProductId=@p0)", id);
                 suspend = true;
                 try { if (Live(row)) { row.Delete(); row.AcceptChanges(); } } finally { suspend = false; }
             });
+            if (link != null) ShowPending();
+            return link?.Text ?? "";
         }
 
         /// <summary>يُستدعى عند مغادرة خلية الاسم أو الباركود: التكرار يُرفض فوراً، والاسم المشابه يُسأل عنه.</summary>
@@ -477,11 +490,44 @@ namespace ShopManager
         }
 
         Label lblSaved;
+        Button btnPending;
         bool repricing;
         /// <summary>نسبة الربح الافتراضية للأصناف الجديدة: 15%.</summary>
         public const double DefaultProfitMargin = 0.15;
 
-        void AutoSaveBarcode(DataRow row)
+        /// <summary>مكان البيع السريع الذي يُربط بالباركود المكتوب الآن: يُنشأ مع خطوة التراجع عن الباركود، ويملؤه AutoSaveBarcode بعد حفظه.</summary>
+        PendingProducts.Result[] barcodeLink;
+
+        /// <summary>عدد ما ينتظر الإدخال على زرّه: يتحدّث بعد كل ربط.</summary>
+        void ShowPending()
+        {
+            long n = 0;
+            try { n = PendingProducts.Count(); } catch { }
+            btnPending.Text = "أصناف تنتظر الإدخال" + (n > 0 ? " (" + n + ")" : "");
+            if (n > 0) btnPending.BackColor = Color.FromArgb(255, 224, 160); else btnPending.ResetBackColor();
+        }
+
+        /// <summary>
+        /// يعرض مخزون الأصناف التي مسّها الربط كما صار في القاعدة. صنف في سطره تعديل آخر لم يُحفظ يُترك:
+        /// يُقرأ عند الحفظ (RefreshUntouchedStock)، أما هنا فكان سيُحسب مكتوباً باليد.
+        /// </summary>
+        void ShowStock(PendingProducts.Result link)
+        {
+            suspend = true;
+            try
+            {
+                foreach (DataRow row in tbl.Rows)
+                {
+                    if (!IsSavedRow(row) || !link.Products.Contains(Convert.ToInt32(row["Id"]))) continue;
+                    if (tbl.Columns.Cast<DataColumn>().Any(c => c.ColumnName != "Barcode" && !Equals(row[c, DataRowVersion.Original], row[c]))) continue;
+                    row["Stock"] = Db.Scalar("SELECT IFNULL(Stock,0) FROM Products WHERE Id=@p0", row["Id"]) ?? row["Stock"];
+                    row.AcceptChanges();
+                }
+            }
+            finally { suspend = false; }
+        }
+
+        void AutoSaveBarcode(DataRow row, PendingProducts.Result[] undoLink)
         {
             if (IsDisposed || !IsSavedRow(row)) return;
             object id = row["Id"];
@@ -501,7 +547,14 @@ namespace ShopManager
                 }
             }
             Db.Exec("UPDATE Products SET Barcode=@p0 WHERE Id=@p1", code == "" ? null : code, id);
-            if (lblSaved != null) lblSaved.Text = "✓ حُفظ الباركود: " + name;
+            var link = code != "" ? PendingProducts.AutoLink(code) : null;      // بيع سريع سابق بهذا الباركود
+            if (link != null)
+            {
+                if (undoLink != null) undoLink[0] = link;
+                ShowStock(link);
+                ShowPending();
+            }
+            if (lblSaved != null) lblSaved.Text = link != null ? "✓ حُفظ الباركود. " + link.Text : "✓ حُفظ الباركود: " + name;
         }
 
         /// <summary>هل في الجدول تعديل غير محفوظ غير الباركود (الذي يُحفظ تلقائياً)؟</summary>
@@ -526,7 +579,7 @@ namespace ShopManager
         }
 
         bool autoQueued, saving, autoMode;
-        string lastSaveWarn;
+        string lastSaveWarn, linkedOnSave = "";      // linkedOnSave: ما رُبط من بيع سريع سابق في آخر حفظ
 
         /// <summary>يؤجَّل الحفظ لما بعد انتهاء الجدول من نقل المؤشر (مرة واحدة مهما تعددت الأحداث).</summary>
         void QueueAutoSave()
@@ -563,7 +616,7 @@ namespace ShopManager
             if (ok)
             {
                 string what = names.Count == 1 ? names[0] : names.Count + " أصناف";
-                lblSaved.Text = "✓ حُفظ تلقائياً " + Clock.Now.ToString("HH:mm", Inv) + ": " + what;
+                lblSaved.Text = "✓ حُفظ تلقائياً " + Clock.Now.ToString("HH:mm", Inv) + ": " + what + (linkedOnSave != "" ? ". " + linkedOnSave : "");
                 // كان المستخدم قد فتح الخانة التالية للكتابة قبل الحفظ: نعيد فتحها
                 if (reopen && grid.CurrentCell != null && !grid.CurrentCell.ReadOnly) grid.BeginEdit(true);
             }
@@ -624,6 +677,7 @@ namespace ShopManager
             if (what == null) { UI.Info(this, "لا يوجد ما يمكن التراجع عنه."); return; }
             grid.Refresh();
             ApplyFilter();
+            ShowPending();
         }
 
         public static readonly Color OfferBack = Color.FromArgb(255, 246, 222);
@@ -983,10 +1037,16 @@ namespace ShopManager
                     return false;
                 }
                 var ch = Db.TableChange.Begin("Products");
+                var typedStock = new Dictionary<string, double>();
                 suspend = true;
                 try
                 {
-                    Normalize(); RefreshUntouchedStock(); SyncGroupPrices();
+                    Normalize();
+                    // المخزون المكتوب باليد، قبل أن يُقرأ لبقية الصفوف من القاعدة. صفر الصنف الجديد هو القيمة الافتراضية لا رقم كُتب
+                    foreach (DataRow r in tbl.Rows)
+                        if (r.RowState == DataRowState.Added ? Db.D(r["Stock"]) != 0 : r.RowState == DataRowState.Modified && !Equals(r["Stock", DataRowVersion.Original], r["Stock"]))
+                            typedStock[Convert.ToString(r["Name"])] = Db.D(r["Stock"]);
+                    RefreshUntouchedStock(); SyncGroupPrices();
                     FreshConnection();
                     try { ad.Update(tbl); }
                     catch (SQLiteException ex1) when (ex1.ResultCode != SQLiteErrorCode.Constraint)
@@ -997,12 +1057,20 @@ namespace ShopManager
                         ad.Update(tbl);
                     }
                 }
-                finally { suspend = false; }
+                finally
+                {
+                    suspend = false;
+                    // كالجرد: ما بيع قبله لا ينقصه. حتى إن توقف الحفظ في منتصفه، فالصفوف التي حُفظت لا تُعاد
+                    foreach (var t in typedStock)
+                        Db.Exec("UPDATE Products SET StockSetAt=@p0 WHERE Name=@p1 AND ABS(IFNULL(Stock,0)-@p2)<0.0005", Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv), t.Key, t.Value);
+                }
                 Action undoSave = ch.End();
+                var link = PendingProducts.AutoLink();      // صنف جديد كُتب باركوده في الجدول
+                linkedOnSave = link?.Text ?? "";
                 undo.Clear();
-                undo.Push("حفظ تعديلات الأصناف", () => { undoSave(); Reload(); });
+                undo.Push("حفظ تعديلات الأصناف", () => { link?.Undo(); undoSave(); Reload(); });
                 Reload();
-                if (!silent) UI.Info(this, "تم حفظ التعديلات.");
+                if (!silent) UI.Info(this, "تم حفظ التعديلات." + (linkedOnSave != "" ? "\n" + linkedOnSave : ""));
                 return true;
             }
             catch (Exception ex)
@@ -1118,6 +1186,7 @@ namespace ShopManager
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
                 var ch = Db.TableChange.Begin("Products");
+                string now = Clock.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv);      // مخزون من الملف = مخزون كُتب باليد الآن (StockSetAt)
                 int added = 0, updated = 0, failed = 0;
                 string[] lines = File.ReadAllLines(dlg.FileName, Encoding.UTF8);
                 using (var c = Db.Open())
@@ -1144,14 +1213,14 @@ namespace ShopManager
                             var id = Db.ScalarTx(c, tx, "SELECT Id FROM Products WHERE Name=@p0", name);
                             if (id != null && !(id is DBNull))
                             {
-                                Db.ExecTx(c, tx, "UPDATE Products SET Barcode=CASE WHEN @p1<>'' THEN @p1 ELSE Barcode END, CostPrice=@p2, CostCurrency=@p3, SellPrice=@p4, Category=@p5, Stock=CASE WHEN @p6=1 THEN @p7 ELSE Stock END, MinStock=CASE WHEN @p8>0 THEN @p8 ELSE MinStock END, Margin=@p9 WHERE Id=@p0",
-                                    Convert.ToInt32(id), barcode, cost, cur, sell, cat, hasStock ? 1 : 0, stock, min, margin);
+                                Db.ExecTx(c, tx, "UPDATE Products SET Barcode=CASE WHEN @p1<>'' THEN @p1 ELSE Barcode END, CostPrice=@p2, CostCurrency=@p3, SellPrice=@p4, Category=@p5, Stock=CASE WHEN @p6=1 THEN @p7 ELSE Stock END, MinStock=CASE WHEN @p8>0 THEN @p8 ELSE MinStock END, Margin=@p9, StockSetAt=CASE WHEN @p6=1 THEN @p10 ELSE StockSetAt END WHERE Id=@p0",
+                                    Convert.ToInt32(id), barcode, cost, cur, sell, cat, hasStock ? 1 : 0, stock, min, margin, now);
                                 updated++;
                             }
                             else
                             {
-                                Db.ExecTx(c, tx, "INSERT INTO Products(Name,Barcode,Category,CostPrice,CostCurrency,SellPrice,Stock,MinStock,Margin) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8)",
-                                    name, barcode == "" ? null : barcode, cat, cost, cur, sell, stock, min, margin);
+                                Db.ExecTx(c, tx, "INSERT INTO Products(Name,Barcode,Category,CostPrice,CostCurrency,SellPrice,Stock,MinStock,Margin,StockSetAt) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9)",
+                                    name, barcode == "" ? null : barcode, cat, cost, cur, sell, stock, min, margin, hasStock ? now : null);
                                 added++;
                             }
                         }
@@ -1161,9 +1230,10 @@ namespace ShopManager
                 }
                 undo.Clear();
                 Action undoImport = ch.End();
-                undo.Push("استيراد الأصناف", () => { undoImport(); Reload(); });
+                var link = PendingProducts.AutoLink();
+                undo.Push("استيراد الأصناف", () => { link?.Undo(); undoImport(); Reload(); });
                 Reload();
-                UI.Info(this, "تم الاستيراد (مرتّب حسب الأقسام).\nأصناف جديدة: " + added + "\nأصناف محدّثة: " + updated + (failed > 0 ? "\nسطور فشلت (باركود مكرر غالباً): " + failed : ""));
+                UI.Info(this, "تم الاستيراد (مرتّب حسب الأقسام).\nأصناف جديدة: " + added + "\nأصناف محدّثة: " + updated + (failed > 0 ? "\nسطور فشلت (باركود مكرر غالباً): " + failed : "") + (link != null ? "\n" + link.Text : ""));
             }
         }
     }

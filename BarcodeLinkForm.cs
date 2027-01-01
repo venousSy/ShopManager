@@ -245,12 +245,13 @@ namespace ShopManager
             var ch = Db.TableChange.Begin("Products");
             Db.Exec("UPDATE Products SET Barcode=@p0 WHERE Id=@p1", code, id);
             Action undoIt = ch.End();
-            undo.Push(name, () => { undoIt(); });
+            var link = PendingProducts.AutoLink(code);      // بيع سريع سابق بهذا الباركود
+            undo.Push(name, () => { link?.Undo(); undoIt(); });
             foreach (DataRow r in all.Rows) if (Convert.ToInt32(r["Id"]) == id) r["Barcode"] = code;
             lstDone.Items.Insert(0, name + "  ←  " + code);
             System.Media.SystemSounds.Beep.Play();
             UpdateCount();
-            WaitForScan("✓ رُبط " + code + " بالصنف: " + name);
+            WaitForScan(link != null ? "✓ سُجّل " + code + ". " + link.Text : "✓ رُبط " + code + " بالصنف: " + name);
         }
 
         /// <summary>الباركود لصنف غير موجود: منتج جديد أو تفريعة من صنف رئيسي، يُحفظ ويُربط به الباركود مباشرة.</summary>

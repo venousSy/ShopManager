@@ -61,6 +61,33 @@ namespace ShopManager
         }
 
         /// <summary>
+        /// بيع سريع رُبط بصنفه قبل أن يُعرف سعر شرائه (أُدخل الصنف، ثم فاتورة شرائه): يأخذ كلفته الآن، كما لو رُبط بعدها.
+        /// سطور البيع السريع وحدها (تحمل باركوداً) ومرتجعاتها؛ غيرها يبقى لزر التعبئة.
+        /// </summary>
+        public static void FillQuickSales()
+        {
+            string sales = "SELECT x.Id FROM " + Fillable("SaleItems") + " AND x.Barcode>''";
+            if (Db.Scalar(sales + " LIMIT 1") == null) return;
+            double rate = Db.Rate;
+            using (var c = Db.Open())
+            using (var tx = c.BeginTransaction())
+            {
+                try
+                {
+                    var tag = Audit.Tag(c, tx, "كلفة البيع السريع من سعر شراء صنفه", true);
+                    // المرتجعات أولاً: تُعرف بسطر بيعها، وهو ما زال بلا كلفة
+                    Db.ExecTx(c, tx, "UPDATE SaleReturnItems SET UnitCost=ROUND(" + CostSypExpr("SaleReturnItems") + ",6) WHERE Id IN (SELECT x.Id FROM " + Fillable("SaleReturnItems") +
+                                     " AND EXISTS (SELECT 1 FROM SaleReturns r JOIN SaleItems si ON si.SaleId=r.SaleId WHERE r.Id=x.ReturnId AND si.ProductId=x.ProductId AND si.Name=x.Name " +
+                                     "AND si.Barcode>'' AND IFNULL(si.UnitCost,0)=0))", rate);
+                    Db.ExecTx(c, tx, "UPDATE SaleItems SET UnitCost=ROUND(" + CostSypExpr("SaleItems") + ",6) WHERE Id IN (" + sales + ")", rate);
+                    tag.Close();
+                    tx.Commit();
+                }
+                catch { tx.Rollback(); throw; }
+            }
+        }
+
+        /// <summary>
         /// يقدّر كلفة البنود غير المسجّلة من سعر بيعها بنسبة ربح على الكلفة: الكلفة = السعر ÷ (1 + النسبة).
         /// </summary>
         public static Action Estimate(double marginPct, out int n)

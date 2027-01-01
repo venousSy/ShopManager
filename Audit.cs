@@ -188,7 +188,8 @@ namespace ShopManager
             string Lbl(string r) => label.Replace("{R}", r);
 
             // التعديل: الأعمدة التي تغيّرت فقط {"عمود":[قبل,بعد]}. json_patch مع '{}' يحذف المفاتيح التي قيمتها null (الأعمدة التي لم تتغيّر).
-            var watched = cols.Where(x => x != "EditedBy" && x != "EditedAt").ToList();
+            // StockSetAt يتغيّر مع المخزون المكتوب باليد فقط، وذاك مسجّل
+            var watched = cols.Where(x => x != "EditedBy" && x != "EditedAt" && x != "StockSetAt").ToList();
             var pairs = new List<string>();
             foreach (var col in watched)
             {
@@ -339,12 +340,12 @@ namespace ShopManager
             };
         }
 
-        static void LogError(Exception ex)
+        internal static void LogError(Exception ex, string what = "audit event")
         {
             try
             {
                 System.IO.File.AppendAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "errors.log"),
-                    Clock.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [audit event]\r\n" + ex + "\r\n\r\n");
+                    Clock.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [" + what + "]\r\n" + ex + "\r\n\r\n");
             }
             catch { }
         }

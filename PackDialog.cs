@@ -71,6 +71,8 @@ namespace ShopManager
         public bool IsSingleItem { get; private set; }
         /// <summary>اختار المستخدم صنفاً موجوداً بلا باركود وسُجّل الباركود عليه: يضيفه المتصل إلى الفاتورة كقطعة مفردة.</summary>
         public int LinkedProductId { get; private set; }
+        /// <summary>ما رُبط من بيع سريع سابق بهذا الباركود بعد تسجيله ("" = لا شيء).</summary>
+        public string LinkText { get; private set; } = "";
 
         readonly string barcode;
         readonly bool askBoxes;
@@ -246,6 +248,7 @@ namespace ShopManager
                 }
                 catch (Exception ex) { UI.Warn(this, "تعذّر حفظ الباركود: " + ex.Message); return; }
             }
+            LinkText = PendingProducts.AutoLink(barcode)?.Text ?? "";
             LinkedProductId = pid;
             DialogResult = DialogResult.OK;
         }
@@ -332,6 +335,7 @@ namespace ShopManager
             bool toUsd = UsdInSyp && Currency == "SYP";
             try { Packs.Save(barcode, ProductId, Pieces, toUsd ? Money.Cost(PackPrice / sypRate) : PackPrice, toUsd ? "USD" : Currency); }
             catch (Exception ex) { UI.Warn(this, "تعذّر حفظ رابط العلبة: " + ex.Message); return; }
+            LinkText = PendingProducts.AutoLink(barcode)?.Text ?? "";
             DialogResult = DialogResult.OK;
         }
     }

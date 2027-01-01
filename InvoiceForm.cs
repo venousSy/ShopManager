@@ -858,12 +858,13 @@ namespace ShopManager
                 {
                     DataTable t = Db.Query("SELECT * FROM Products WHERE Id=@p0", d.LinkedProductId);
                     if (t.Rows.Count == 0) return false;
-                    Status("سُجّل الباركود " + barcode + " على الصنف \"" + t.Rows[0]["Name"] + "\". اكتب كميته وسعر شرائه.", false);
+                    Status((d.LinkText != "" ? "سُجّل الباركود. " + d.LinkText : "سُجّل الباركود " + barcode + " على الصنف \"" + t.Rows[0]["Name"] + "\".") + " اكتب كميته وسعر شرائه.", false);
                     AddProduct(t.Rows[0]);
                     txtBarcode.Focus();
                     return true;
                 }
                 AddPackLine(barcode, d.ProductId, d.Pieces, ToInvoiceCur(d.PackPrice, d.Currency), d.Boxes, true);
+                if (d.LinkText != "") Status(lblStatus.Text + " " + d.LinkText, false);
             }
             txtBarcode.Focus();
             return true;
@@ -1009,7 +1010,7 @@ namespace ShopManager
                 grid.Rows[idx].Cells["Barcode"].Value = code;
                 ScrollTo(idx);
                 Recalc();
-                Status("إدخال سريع للباركود " + code + ". أكمِل الصنف لاحقاً من: الأصناف ← أصناف تنتظر الإدخال.", false);
+                Status("إدخال سريع للباركود " + code + ". يُربط بالصنف تلقائياً عند إدخاله بهذا الباركود من أي شاشة.", false);
             }
             txtBarcode.Focus();
         }
@@ -1213,13 +1214,16 @@ namespace ShopManager
         bool CreateNewProduct(string barcode, string name)
         {
             // نفس نافذة "منتج جديد" في ربط الباركود: صنف مستقل أو تفريعة من صنف رئيسي (السعر مشترك بين التفريعات)
-            int newId;
+            int newId; string linked;
             using (var d = new ScanNewProductDialog(barcode, name, cmbCur.Text, true))
+            {
                 newId = d.ShowDialog(this) == DialogResult.OK ? d.CreatedId : 0;
+                linked = d.LinkText;
+            }
             if (newId == 0) return false;
             DataTable t = Db.Query("SELECT * FROM Products WHERE Id=@p0", newId);
             if (t.Rows.Count == 0) return false;
-            Status("تمت إضافة الصنف \"" + Convert.ToString(t.Rows[0]["Name"]) + "\" إلى القائمة. اكتب كميته وسعر شرائه.", false);
+            Status((linked != "" ? "أُضيف الصنف. " + linked : "تمت إضافة الصنف \"" + Convert.ToString(t.Rows[0]["Name"]) + "\" إلى القائمة.") + " اكتب كميته وسعر شرائه.", false);
             AddProduct(t.Rows[0]);
             return true;
         }
@@ -1267,7 +1271,7 @@ namespace ShopManager
                     else unknown.Add(new[] { key, qty.ToString(Inv), cost.ToString(Inv) });
                 }
 
-                int mapped = 0, created = 0, skipped = 0;
+                int mapped = 0, created = 0, skipped = 0, linked = 0;
                 if (unknown.Count > 0)
                 {
                     var index = new NameIndex(Db.Query("SELECT Id, Name FROM Products"));
@@ -1308,6 +1312,7 @@ namespace ShopManager
                                     {
                                         Db.Exec("INSERT INTO Products(Name,Barcode,Category,CostPrice,CostCurrency,SellPrice,Stock,MinStock,Margin) VALUES(@p0,@p1,@p2,0,@p3,0,0,0,0.15)",
                                             d.NewName, isCode ? it.Key : null, d.Category, cmbCur.Text);
+                                        if (isCode && PendingProducts.AutoLink(it.Key) != null) linked++;
                                         DataTable t = Db.Query("SELECT * FROM Products WHERE Name=@p0", d.NewName);
                                         if (t.Rows.Count > 0) { AddProduct(t.Rows[0], it.Qty, it.Cost, false); created++; }
                                         if (rf.Remember && !isCode)
@@ -1322,7 +1327,7 @@ namespace ShopManager
                     }
                 }
                 Status("تم استيراد " + added + " صنفاً مطابقاً" + (mapped > 0 ? "، وربط " + mapped + " صنف بأصناف موجودة" : "") +
-                       (created > 0 ? "، وأُضيف " + created + " صنف جديد" : "") + (skipped > 0 ? "، وتُخطّي " + skipped : "") + ".", false);
+                       (created > 0 ? "، وأُضيف " + created + " صنف جديد" : "") + (linked > 0 ? " (رُبط بيع سريع سابق لـ " + linked + " منها)" : "") + (skipped > 0 ? "، وتُخطّي " + skipped : "") + ".", false);
                 Recalc();
             }
         }
@@ -1358,6 +1363,7 @@ namespace ShopManager
                 return;
             }
             DataRow hr = h.Rows[0];
+            if (sale) PendingProducts.AutoLink();      // بيع سريع سُجّل باركوده: يُفتح باسم صنفه
             Text = (sale ? "تعديل فاتورة بيع رقم " : "تعديل فاتورة مشتريات رقم ") + editId;
             editPartyName = Convert.ToString(hr["PName"]);
             if (sale)
@@ -1417,10 +1423,11 @@ namespace ShopManager
                         grid.Rows[ri].Cells["PSell"].Value = Db.D(r["PSell"]).ToString(Inv);
                         grid.Rows[ri].Cells["PUsd"].Value = Db.D(r["PUsd"]) > 0 ? Db.D(r["PUsd"]).ToString(Inv) : "";
                     }
-                    else if (kind == KindPending)
+                    else
                     {
+                        // باركود البيع السريع يبقى على سطره بعد الربط أيضاً
                         grid.Rows[ri].Cells["Barcode"].Value = Convert.ToString(r["Barcode"]);
-                        grid.Rows[ri].Cells["Cost"].Value = "0";
+                        if (kind == KindPending) grid.Rows[ri].Cells["Cost"].Value = "0";
                     }
                     // سطر بيع بعرض: يبقى بسعره المحفوظ ومشطوبه، ولا يُعاد حساب العرض عند التعديل
                     if (sale && Convert.ToInt32(r["OfferId"]) > 0 && Db.D(r["Gift"]) == 0)
@@ -1669,6 +1676,21 @@ namespace ShopManager
             return false;
         }
 
+        /// <summary>
+        /// إدخال سريع سُجّل باركوده على صنف بعد إضافته إلى الفاتورة (وهي مفتوحة): يُحفظ سطراً عادياً لهذا الصنف.
+        /// في تعديل فاتورة محفوظة يُربط سطرها القديم أولاً: الحفظ يعيد كميته لمخزون الصنف ثم ينقص الجديدة.
+        /// </summary>
+        void LinkRegistered(List<Line> lines)
+        {
+            foreach (var l in lines)
+            {
+                if (l.Kind != KindPending || !PendingProducts.Registered(l.Barcode, l.Price, out int id, out string name, out double pieces)) continue;
+                if (editId > 0) PendingProducts.AutoLink(l.Barcode);
+                l.Id = id; l.Kind = ""; l.Name = name + (l.Gift ? GiftSuffix : "");
+                if (pieces > 1) { l.Qty *= pieces; l.Price = Money.Cost(l.Price / pieces); }      // باركود علبة: تُحفظ بالقطع
+            }
+        }
+
         bool Save()
         {
             var lines = new List<Line>();
@@ -1710,6 +1732,7 @@ namespace ShopManager
                                      OfferId = sale && IsOffer(r) ? (int)Db.Num(Convert.ToString(r.Cells["OfferId"].Value)) : 0 });
             }
             if (lines.Count == 0) { UI.Warn(this, "الفاتورة فارغة."); return false; }
+            if (sale) LinkRegistered(lines);
 
             // صنف بسعر صفر (غالباً صنف جديد لم يُسعَّر بعد): يُمنع البيع، إلا لمن يملك صلاحية الخصم إن أكّد أنه مجاني
             if (sale)
@@ -1900,7 +1923,7 @@ namespace ShopManager
                             if (l.Kind == "" && !l.Gift && cost > 0 && l.Price > 0 && l.Price < cost - 0.01)
                                 approvals.Add("بيع بأقل من الكلفة: " + l.Name + " بسعر " + Audit.M(l.Price) + " والكلفة " + Audit.M(cost));
                             Db.ExecTx(c, tx, "INSERT INTO SaleItems(SaleId,ProductId,Name,Qty,UnitPrice,UnitCost,Gift,Barcode,ListPrice,OfferId) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9)",
-                                saleId, l.Id, l.Name, l.Qty, l.Price, Money.Cost(cost), l.Gift ? 1 : 0, l.Kind == KindPending && l.Barcode != "" ? l.Barcode : null,
+                                saleId, l.Id, l.Name, l.Qty, l.Price, Money.Cost(cost), l.Gift ? 1 : 0, l.Barcode != "" ? l.Barcode : null,
                                 l.OfferId > 0 ? (object)l.ListPrice : null, l.OfferId > 0 ? (object)l.OfferId : null);
                             Db.ExecTx(c, tx, "UPDATE Products SET Stock=IFNULL(Stock,0)-@p0 WHERE Id=@p1", l.Qty, l.Id);
                         }
@@ -2026,6 +2049,7 @@ namespace ShopManager
                         if (editId > 0 && party == editPartyName) Db.Unfreeze(partyId);
                         else Db.Touch(partyId);
                     }
+                    if (!sale) PendingProducts.AutoLink();      // بيع سريع رُبط قبل أن يُعرف سعر الشراء: يأخذ كلفته الآن
                     return true;
                 }
                 catch (Exception ex)

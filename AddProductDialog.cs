@@ -14,7 +14,7 @@ namespace ShopManager
     public class AddProductDialog : Form
     {
         readonly Func<string, string> nameOwner, similarName, barcodeOwner;
-        readonly Action<int> onAdded;
+        readonly Func<int, string> onAdded;      // يعيد ما رُبط بالمنتج من بيع سريع سابق ("" = لا شيء)
 
         readonly TextBox txtName = new TextBox();
         readonly ComboBox cmbCat = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown };
@@ -36,7 +36,7 @@ namespace ShopManager
         // سعر الصنف الرئيسي المختار (إن وُجد) ليُعبّأ ويُنبَّه عند تغييره
         int gCount; double gCost, gMargin = -1, gSell; string gCur = "SYP";
 
-        public AddProductDialog(Func<string, string> nameOwner, Func<string, string> similarName, Func<string, string> barcodeOwner, Action<int> onAdded)
+        public AddProductDialog(Func<string, string> nameOwner, Func<string, string> similarName, Func<string, string> barcodeOwner, Func<int, string> onAdded)
         {
             this.nameOwner = nameOwner; this.similarName = similarName; this.barcodeOwner = barcodeOwner; this.onAdded = onAdded;
             UI.Rtl(this);
@@ -91,7 +91,8 @@ namespace ShopManager
             row("نسبة الربح", marginRow, null);
             row("سعر البيع (ل.س)", txtSell, lblSell);
 
-            lblDone.Dock = DockStyle.Bottom; lblDone.Height = 34; lblDone.Padding = new Padding(16, 6, 16, 0);
+            lblDone.Dock = DockStyle.Bottom; lblDone.Padding = new Padding(16, 6, 16, 0);
+            lblDone.AutoSize = true; lblDone.MinimumSize = new Size(0, 34); lblDone.MaximumSize = new Size(ClientSize.Width, 0);     // يلتف ويرتفع بطول النص: اسم طويل وسطر الربط بعده
             lblDone.ForeColor = Color.DarkGreen; lblDone.Font = new Font("Segoe UI", 11, FontStyle.Bold);
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 60, Padding = new Padding(12, 8, 12, 0) };
             var btnSave = new Button { Text = "حفظ وإضافة التالي (Enter)", AutoSize = true, Height = 42, Font = new Font("Segoe UI", 12, FontStyle.Bold), BackColor = Color.FromArgb(214, 238, 214) };
@@ -325,9 +326,9 @@ namespace ShopManager
             }
             added++;
             if (cat != "" && !cmbCat.Items.Contains(cat)) cmbCat.Items.Add(cat);
-            onAdded(id);
+            string linked = onAdded(id);
             System.Media.SystemSounds.Beep.Play();
-            lblDone.Text = "✓ أُضيف: " + name + (bc != "" ? " (" + bc + ")" : "") + "   |   أُضيف في هذه النافذة: " + added;
+            lblDone.Text = "✓ أُضيف: " + name + (bc != "" ? " (" + bc + ")" : "") + "   |   أُضيف في هذه النافذة: " + added + (linked != "" ? "\n" + linked : "");
             // للمنتج التالي: يبقى القسم والصنف الرئيسي والعملة والنسبة، ويُفرَّغ الباقي
             txtName.Clear(); txtBar.Clear();
             settingSell = true;

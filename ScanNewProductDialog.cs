@@ -23,6 +23,8 @@ namespace ShopManager
         public int CreatedId { get; private set; }
         public string CreatedName { get; private set; }
         public string Summary { get; private set; }
+        /// <summary>ما رُبط بالصنف من بيع سريع سابق بباركوده ("" = لا شيء). هو ضمن Summary، والتراجع عنه ضمن Undo.</summary>
+        public string LinkText { get; private set; } = "";
         public Action Undo { get; private set; }
 
         // إدخال سريع (فاتورة البيع، باركود غير مسجّل): عدد وسعر فقط لتمشي الفاتورة، والصنف يُكمَل لاحقاً
@@ -221,7 +223,7 @@ namespace ShopManager
             };
             var hint = new Label
             {
-                Text = "يُحفظ بالباركود، وتُكمِل إدخال الصنف لاحقاً من (الأصناف ← أصناف تنتظر الإدخال).",
+                Text = "يُحفظ بالباركود. عند إدخال الصنف بهذا الباركود لاحقاً، من أي شاشة، يُربط به هذا البيع تلقائياً.",
                 ForeColor = Color.DimGray, AutoSize = true, Dock = DockStyle.Top, Font = new Font("Segoe UI", 10)
             };
             var row = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false, Padding = new Padding(0, 8, 0, 0) };
@@ -469,11 +471,14 @@ namespace ShopManager
             catch (Exception ex) { UI.Warn(this, "تعذّرت الإضافة: " + ex.Message); return; }
 
             Action undoP = chP.End(), undoG = chG.End();
-            Undo = () => { undoP(); undoG(); };
+            var link = barcode != "" ? PendingProducts.AutoLink(barcode) : null;      // بيع سريع سابق بهذا الباركود
+            Undo = () => { link?.Undo(); undoP(); undoG(); };
             CreatedName = name;
+            LinkText = link?.Text ?? "";
             Summary = "✓ أُضيف " + name + (barcode != "" ? " وربط به " + barcode : "") +
                       (others.Count > 0 ? "، ومعه " + others.Count + " تفريعات بلا باركود" : "") +
-                      (skipped.Count > 0 ? " (تُخطّي الموجود: " + string.Join("، ", skipped) + ")" : "");
+                      (skipped.Count > 0 ? " (تُخطّي الموجود: " + string.Join("، ", skipped) + ")" : "") +
+                      (LinkText != "" ? ". " + LinkText : "");
             lastVariant = Variant;
             if (Variant) lastGroup = GroupName;
             lastCat = cat;

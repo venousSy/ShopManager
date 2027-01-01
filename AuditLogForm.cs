@@ -509,7 +509,7 @@ namespace ShopManager
             { "MorningUsd", "الصباح $" }, { "MorningRate", "سعر الصرف صباحاً" }, { "MorningDiff", "فرق الصباح" }, { "MorningBy", "رقم من افتتح" },
         };
 
-        static readonly HashSet<string> SkipCols = new HashSet<string> { "Id", "EditedBy", "EditedAt", "PinSalt", "Norm", "Marks", "MoveMark", "ECashInMark", "ECashOutMark", "ECashRef", "ECashGroup" };
+        static readonly HashSet<string> SkipCols = new HashSet<string> { "Id", "EditedBy", "EditedAt", "PinSalt", "Norm", "Marks", "MoveMark", "ECashInMark", "ECashOutMark", "ECashRef", "ECashGroup", "StockSetAt" };
 
         static readonly Dictionary<string, string> SettingNames = new Dictionary<string, string>
         {
