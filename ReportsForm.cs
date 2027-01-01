@@ -216,44 +216,4 @@ namespace ShopManager
             if (grid.Columns["الكمية المباعة"] != null) { grid.Columns["الكمية المباعة"].DefaultCellStyle.Format = "0.##"; grid.Columns["الكمية المباعة"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter; }
         }
     }
-
-    /// <summary>صفحة مستقلة: النواقص (الأصناف التي وصلت للحد الأدنى أو نفدت).</summary>
-    public class ShortagesForm : Form
-    {
-        readonly DataGridView grid = new DataGridView();
-        readonly TextBox txtSearch = new TextBox();
-
-        public ShortagesForm()
-        {
-            UI.Rtl(this);
-            Text = "النواقص";
-            WindowState = FormWindowState.Maximized;
-            UI.SetupGrid(grid, true);
-
-            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 62, Padding = new Padding(8), BackColor = Color.FromArgb(235, 242, 250) };
-            txtSearch.Width = 240;
-            txtSearch.Margin = new Padding(4, 10, 4, 0);
-            txtSearch.PlaceholderText = "بحث بالاسم";
-            txtSearch.TextChanged += (a, b) => Reload();
-            bar.Controls.Add(UI.Lbl("بحث:"));
-            bar.Controls.Add(txtSearch);
-            var note = new Label { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(8, 10, 8, 0), Text = "تظهر الأصناف التي مخزونها أقل من أو يساوي الحد الأدنى. حدّد الحد الأدنى لكل صنف من شاشة الأصناف." };
-
-            Controls.Add(grid);
-            Controls.Add(note);
-            Controls.Add(bar);
-            Reload();
-        }
-
-        void Reload()
-        {
-            string q = "%" + txtSearch.Text.Trim().Replace("%", "") + "%";
-            grid.DataSource = Db.Query(
-                "SELECT Name AS \"الصنف\", IFNULL(Category,'') AS \"القسم\", Stock AS \"المخزون الحالي\", MinStock AS \"الحد الأدنى\", MinStock-Stock AS \"النقص عن الحد\" " +
-                "FROM Products WHERE MinStock>0 AND Stock<=MinStock AND Name LIKE @p0 ORDER BY Category, Name", q);
-            UI.Col(grid, 0).FillWeight = 160;
-            foreach (var n in new[] { "المخزون الحالي", "الحد الأدنى", "النقص عن الحد" })
-                if (grid.Columns[n] != null) { grid.Columns[n].DefaultCellStyle.Format = "0.##"; grid.Columns[n].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter; }
-        }
-    }
 }

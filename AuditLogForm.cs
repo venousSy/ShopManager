@@ -487,7 +487,7 @@ namespace ShopManager
         static readonly Dictionary<string, string> Cols = new Dictionary<string, string>
         {
             { "Name", "الاسم" }, { "Barcode", "الباركود" }, { "Category", "القسم" }, { "CostPrice", "سعر الشراء" }, { "CostCurrency", "عملة الشراء" },
-            { "SellPrice", "سعر البيع" }, { "Stock", "المخزون" }, { "MinStock", "الحد الأدنى" }, { "Margin", "نسبة الربح" }, { "ProdDate", "تاريخ الإنتاج" },
+            { "SellPrice", "سعر البيع" }, { "Stock", "المخزون" }, { "MinStock", "الحد الأدنى" }, { "MaxStock", "الحد الأعلى" }, { "Margin", "نسبة الربح" }, { "ProdDate", "تاريخ الإنتاج" },
             { "ExpiryDate", "تاريخ الانتهاء" }, { "GroupId", "الصنف الرئيسي" }, { "OpenPrice", "يُسعَّر عند البيع" }, { "UserId", "أضافه" },
             { "Phone", "الهاتف" }, { "Frozen", "مجمّد" }, { "FrozenDate", "تاريخ التجميد" }, { "OpeningBalance", "الرصيد الافتتاحي" }, { "OpeningDate", "تاريخ الرصيد الافتتاحي" },
             { "Note", "البيان" }, { "Date", "التاريخ" }, { "CustomerId", "الزبون" }, { "SupplierId", "المورد" }, { "Total", "المجموع" }, { "Discount", "الخصم" },

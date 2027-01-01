@@ -718,6 +718,7 @@ namespace ShopManager
             cs.DefaultCellStyle.Format = Money.Format;
             cs.DefaultCellStyle.ForeColor = Color.FromArgb(0, 90, 60);
             cs.ToolTipText = "سعر الشراء بالليرة السورية: للأصناف المسعّرة بالدولار = سعر الشراء × سعر الصرف (" + Db.Rate.ToString("0.##", Inv) + ")";
+            grid.Columns["MinStock"].ToolTipText = "أقل حدّ تريده لهذا الصنف. 0 = يُحسب من المبيع.\nالحدّان الأدنى والأعلى وكم تطلب: في صفحة (النواقص والطلبات).";
             grid.Columns["Id"].ReadOnly = true;
             foreach (var wc in WhoCols)
             {

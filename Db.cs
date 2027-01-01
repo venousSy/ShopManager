@@ -835,6 +835,9 @@ namespace ShopManager
             // آخر مرة كُتب فيها مخزون الصنف باليد (شاشة الأصناف أو CSV): كالجرد، فبيع سريع قبلها لا ينقصه عند ربطه (PendingProducts.KnownAt)
             AddCol("Products", "StockSetAt", "TEXT");
 
+            // الحد الأعلى للطلب المكتوب باليد (Shortages.cs). NULL: يُحسب من المبيع، 0 مع MinStock=0: الصنف لا يُطلب
+            AddCol("Products", "MaxStock", "REAL");
+
             // اختصارات فاتورة البيع (رصيد، بذر، عرق بلدي بأحجامه): أول تشغيل فقط
             QuickKeys.Seed();
 
